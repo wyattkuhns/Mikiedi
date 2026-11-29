@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.5.0 — 2026-11-29
+
+- **Rebuilt against SilverBullet 3.0.** The panel is now a full sidebar in
+  the 3.0 design language: header with the product name in the accent color,
+  the version beside it, and the native-style pane controls on the right.
+- **Pane switcher.** The panel can be docked left, right, bottom, or opened
+  as a floating window — the same placements as SilverBullet's own
+  navigator. The choice is remembered across reloads, and closing with the X
+  reopens in the same place.
+- **Tabs and hidden screens.** The body now has two tabs — Logs (version
+  history, diffs, undo/redo, operation log) and Conflicts (resolve keep
+  Cadet's / publish this space's inline) — plus Settings, Help, and
+  Changelog screens reachable from the header version, the gear, and the
+  Help button.
+- **Settings moved into the panel.** All Mikiedi settings (bridge URL and
+  token, pull exclusions, auto-refresh, log and version retention) live in
+  the panel's Settings screen and persist through `config.persist` into
+  `Library/Config`. The Workbench Configuration tab no longer lists a
+  Mikiedi category. The bridge token is write-only and is never displayed
+  back.
+- **Update check.** The panel checks the repo's GitHub releases (cached for
+  an hour in client-side storage). A red dot appears on the version when a
+  newer release exists; clicking the version opens the changelog screen
+  listing installed and latest releases. With no releases it says so and
+  links the releases page.
+- **Live sync indicator.** The refresh button polls the bridge (through Lua,
+  so the token never enters the panel iframe): it spins while a retrieval
+  refresh runs — including background ones — and turns into a red error dot
+  with a tooltip when the bridge is unreachable. Single transient failures
+  (tab wake-ups, boot races) do not light the dot.
+- Requires SilverBullet 3.0+ (panel slots lhs/rhs/bhs/modal, `config.persist`,
+  `sandboxFetch`). The bridge token no longer needs the Workbench; on 2.x
+  builds the panel falls back to inline theme sampling but the new screens
+  depend on 3.x APIs.
+
 ## 0.4.0 — 2026-11-24
 
 - **Workspace-root files are bridge pages.** `NOW.md`, `SOUL.md`,

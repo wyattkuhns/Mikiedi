@@ -7,7 +7,7 @@ description: Mikiedi (Memory Wiki Editor) — publish, sync, and manage Cadet me
 
 Mikiedi connects this SilverBullet space to a Cadet assistant's memory store through the Mikiedi bridge plugin (installed on the Cadet side). Pages published from here are validated, revision-guarded (CAS), snapshotted, and journaled before they reach Cadet memory; conflicts are preserved, never auto-resolved.
 
-**Settings** live in the Workbench → **Configuration** tab, under the **Mikiedi** category (Bridge URL + Bridge token). They are saved to `Library/Config` and survive reloads.
+**Settings** live in the panel's **Settings** screen (gear icon): bridge URL and token, pull exclusions, auto-refresh, and the retention policies. They are saved to `Library/Config` via `config.persist` and survive reloads. The bridge token is write-only and is never displayed back.
 
 Commands (command palette):
 
@@ -19,7 +19,7 @@ Commands (command palette):
 | `Mikiedi: Refresh from Cadet` | Pull the canonical version of this page, with conflict safety |
 | `Mikiedi: Delete page from Cadet` | CAS-guarded deletion of this page from Cadet memory, with confirmations |
 | `Mikiedi: Resolve conflict` | Keep Cadet's version or publish this space's version for a recorded conflict |
-| `Mikiedi: Show panel` | The v0.3 panel: operation log with timestamps, per-page version history, git-style diffs, undo/redo, toolbar (Config / Help / Issues / Info) — also a top-bar button (book icon) |
+| `Mikiedi: Show panel` | The v0.5 sidebar panel: Logs + Conflicts tabs, version history with diffs, undo/redo, Settings / Help / Changelog screens, dock switcher (left / right / bottom / floating), live sync indicator — also a top-bar button (book icon) |
 | `Mikiedi: Undo current page` | Step the Cadet copy of this page back to its previous state |
 | `Mikiedi: Redo current page` | Step the Cadet copy forward again (after an undo) |
 | `Mikiedi: Apply retention now` | Prune the Cadet-side log and version history per the configured retention |
@@ -27,7 +27,7 @@ Commands (command palette):
 | `Mikiedi: Status` | Write a `Mikiedi/Status` page: sync state, conflicts, refresh state |
 | `Mikiedi: Adopt Cadet state` | Record baselines for pages that already exist in Cadet memory |
 
-Retention (how long the Cadet side keeps the operation log vs full page versions — seconds/minutes/hours/days/years, or forever/never) is configured in Workbench → Configuration → Mikiedi. See `Mikiedi: Open help` for the full guide.
+Retention (how long the Cadet side keeps the operation log vs full page versions — seconds/minutes/hours/days/years, or forever/never) is configured in the panel's Settings screen. See `Mikiedi: Open help` for the full guide.
 
 Library pages (`Library/…`), the `CONFIG` page, and other `Mikiedi/…` pages are never published.
 
@@ -37,102 +37,10 @@ Library pages (`Library/…`), the `CONFIG` page, and other `Mikiedi/…` pages 
 -- memory through the bridge plugin's ingress route. See the repo README
 -- for the full conflict model and recovery guide.
 
--- Schema registration is best-effort: config.define* are pcall-guarded so the
--- library still loads on SB builds without the configuration schema API.
-pcall(function()
-  if type(config.defineCategory) == "function" then
-    config.defineCategory {
-      name = "Mikiedi",
-      description = "Memory Wiki Editor bridge settings.",
-      priority = 25,
-    }
-  end
-  if type(config.define) == "function" then
-    config.define("mikiedi.bridgeUrl", {
-      type = "string",
-      default = "",
-      ui = {
-        category = "Mikiedi",
-        label = "Bridge URL",
-        priority = 10,
-        description = "Full URL of the bridge ingress route.",
-      },
-    })
-    config.define("mikiedi.bridgeToken", {
-      type = "string",
-      default = "",
-      ui = {
-        category = "Mikiedi",
-        label = "Bridge token",
-        priority = 9,
-        inputType = "password",
-        description = "Bearer token stored on the Cadet side (field bridge_token, service mikiedi). Anyone who can edit this space could read it — that is the same trust level as publishing.",
-      },
-    })
-    config.define("mikiedi.autoRefresh", {
-      type = "boolean",
-      default = true,
-      ui = {
-        category = "Mikiedi",
-        label = "Auto-refresh retrieval index",
-        priority = 8,
-        description = "When on, every publish or delete also invalidates Cadet's retrieval index (the recommended default). Turn off only if the Cadet side refreshes on its own schedule.",
-      },
-    })
-    config.define("mikiedi.pullExclusions", {
-      type = "string",
-      default = "",
-      ui = {
-        category = "Mikiedi",
-        label = "Pull exclusions",
-        priority = 7,
-        description = "Comma-separated slug prefixes that 'Pull all pages from Cadet' skips, e.g. 'drafts/, scratch/'. Exact slugs also match. Empty means pull everything.",
-      },
-    })
-    config.define("mikiedi.logRetentionAmount", {
-      type = "string",
-      default = "30",
-      ui = {
-        category = "Mikiedi",
-        label = "Log retention: amount",
-        priority = 6,
-        description = "How many units to keep the bridge operation log (journal). Used with the unit dropdown. Ignored when the unit is forever or never.",
-      },
-    })
-    config.define("mikiedi.logRetentionUnit", {
-      type = "string",
-      enum = { "seconds", "minutes", "hours", "days", "years", "forever", "never" },
-      default = "days",
-      ui = {
-        category = "Mikiedi",
-        label = "Log retention: unit",
-        priority = 6,
-        description = "Unit for the log amount. forever keeps the log indefinitely; never stops recording new log entries (existing history is kept until a prune).",
-      },
-    })
-    config.define("mikiedi.versionRetentionAmount", {
-      type = "string",
-      default = "90",
-      ui = {
-        category = "Mikiedi",
-        label = "Version retention: amount",
-        priority = 5,
-        description = "How many units to keep full page versions (the copies behind the panel's diff viewer and undo/redo). Used with the unit dropdown. Ignored when the unit is forever or never.",
-      },
-    })
-    config.define("mikiedi.versionRetentionUnit", {
-      type = "string",
-      enum = { "seconds", "minutes", "hours", "days", "years", "forever", "never" },
-      default = "forever",
-      ui = {
-        category = "Mikiedi",
-        label = "Version retention: unit",
-        priority = 5,
-        description = "Unit for the version amount. forever keeps every version (undo/redo always available); never records no versions at all, which disables undo/redo.",
-      },
-    })
-  end
-end)
+-- v0.5: Mikiedi settings moved into the panel's Settings screen. Values persist
+-- through config.persist into Library/Config's managed block (same store the
+-- Workbench Configuration tab wrote to). No config.define here, so the Workbench
+-- Configuration tab no longer lists a Mikiedi category.
 
 -- Top-bar action button so the panel is one click away, next to the
 -- standard SilverBullet menu buttons (falls back to raw config injection
@@ -846,151 +754,313 @@ mikiedi.ensure_help = function()
   return name
 end
 
-command.define {
-  name = "Mikiedi: Show panel",
-  run = function()
-    local ok, err = pcall(function()
-      local name = editor.getCurrentPage()
-      local slug = nil
-      if not mikiedi.is_excluded(name) then
-        local valid = mikiedi.check_slug(name)
-        if valid then slug = name end
-      end
+-- ---------------------------------------------------------------------------
+-- v0.5: sidebar panel — native-style chrome, tabs (Logs / Conflicts), hidden
+-- screens (Settings / Help / Changelog), dock switcher (left / right / bottom
+-- / floating), and a live refresh indicator. The panel script talks to Lua
+-- over invokeCommand polls; the bridge token never enters the panel iframe.
+-- ---------------------------------------------------------------------------
 
-      local entries = {}
-      local versions, currentHash = {}, nil
-      local undoCount, redoCount = 0, 0
-      local diffs = {}
+local MIKIEDI_VERSION = "0.5.0"
 
-      local okL, logResp = pcall(mikiedi.call, { op = "log", count = 50 })
-      if okL and logResp.result and logResp.result.entries then entries = logResp.result.entries end
+-- Settings snapshot for the panel. Reads every setting the Settings screen
+-- edits. The bridge token is deliberately NEVER included here: it is a
+-- write-only field in the panel UI.
+mikiedi.settings_snapshot = function()
+  local url, _token, opts = mikiedi.settings()
+  local ok1, la = pcall(config.get, "mikiedi.logRetentionAmount", "30")
+  local ok2, lu = pcall(config.get, "mikiedi.logRetentionUnit", "days")
+  local ok3, va = pcall(config.get, "mikiedi.versionRetentionAmount", "90")
+  local ok4, vu = pcall(config.get, "mikiedi.versionRetentionUnit", "forever")
+  local dock = "rhs"
+  local okD, dv = pcall(config.get, "mikiedi.dock", "rhs")
+  if okD and type(dv) == "string" and dv ~= "" then dock = dv end
+  local excl = ""
+  if type(opts.pullExclusions) == "table" then excl = table.concat(opts.pullExclusions, ", ") end
+  local okX, xr = pcall(config.get, "mikiedi.pullExclusions", "")
+  if (excl == "") and okX and type(xr) == "string" then excl = xr end
+  return {
+    bridgeUrl = url,
+    autoRefresh = opts.autoRefresh,
+    pullExclusions = excl,
+    logRetentionAmount = tostring(ok1 and la or "30"),
+    logRetentionUnit = tostring(ok2 and lu or "days"),
+    versionRetentionAmount = tostring(ok3 and va or "90"),
+    versionRetentionUnit = tostring(ok4 and vu or "forever"),
+    dock = dock,
+  }
+end
 
-      if slug ~= nil then
-        local okV, vResp = pcall(mikiedi.call, { op = "versions", slug = slug })
-        if okV and vResp.result and vResp.result.versions then
-          versions = vResp.result.versions
-          currentHash = vResp.result.currentHash
-          undoCount = vResp.result.undoCount or 0
-          redoCount = vResp.result.redoCount or 0
-          -- Precompute diffs: consecutive pairs and each recent version vs
-          -- the current state, capped at the 10 most recent versions.
-          local start = math.max(1, #versions - 9)
-          for i = start, #versions do
-            local from = versions[i]
-            local target = "current"
-            local okD, dResp = pcall(mikiedi.call, { op = "diff", slug = slug, from = from.hash or "", to = target })
-            if okD and dResp.result and dResp.result.hunks then
-              table.insert(diffs, { from = from.hash, to = "current", label = "v" .. i .. " → current", hunks = dResp.result.hunks })
-            end
-            if i > start then
-              local okD2, d2 = pcall(mikiedi.call, { op = "diff", slug = slug, from = versions[i - 1].hash or "", to = from.hash or "" })
-              if okD2 and d2.result and d2.result.hunks then
-                table.insert(diffs, { from = versions[i - 1].hash, to = from.hash, label = "v" .. (i - 1) .. " → v" .. i, hunks = d2.result.hunks })
-              end
-            end
+-- Data the panel renders: operation log, current page's version history and
+-- diffs, conflicts, settings. Rebuilt on demand ("Mikiedi: Panel data").
+mikiedi.panel_payload = function()
+  local name = editor.getCurrentPage()
+  local slug = nil
+  if not mikiedi.is_excluded(name) then
+    local valid = mikiedi.check_slug(name)
+    if valid then slug = name end
+  end
+
+  local entries = {}
+  local okL, logResp = pcall(mikiedi.call, { op = "log", count = 50 })
+  if okL and logResp.result and logResp.result.entries then entries = logResp.result.entries end
+
+  local versions, currentHash, undoCount, redoCount, diffs = {}, nil, 0, 0, {}
+  if slug ~= nil then
+    local okV, vResp = pcall(mikiedi.call, { op = "versions", slug = slug })
+    if okV and vResp.result and vResp.result.versions then
+      versions = vResp.result.versions
+      currentHash = vResp.result.currentHash
+      undoCount = vResp.result.undoCount or 0
+      redoCount = vResp.result.redoCount or 0
+      -- Precompute diffs: consecutive pairs and each recent version vs the
+      -- current state, capped at the 10 most recent versions.
+      -- versions[] is oldest-first (v0 = earliest); label by that numbering.
+      local start = math.max(1, #versions - 9)
+      for i = start, #versions do
+        local vi = i - 1
+        local okD, dResp = pcall(mikiedi.call, { op = "diff", slug = slug, from = versions[i].hash or "", to = "current" })
+        if okD and dResp.result and dResp.result.hunks then
+          table.insert(diffs, { label = "v" .. vi .. " → current", hunks = dResp.result.hunks })
+        end
+        if i > start then
+          local okD2, d2 = pcall(mikiedi.call, { op = "diff", slug = slug, from = versions[i - 1].hash or "", to = versions[i].hash or "" })
+          if okD2 and d2.result and d2.result.hunks then
+            table.insert(diffs, { label = "v" .. (vi - 1) .. " → v" .. vi, hunks = d2.result.hunks })
           end
         end
       end
+    end
+  end
 
-      local data = mikiedi.json({
-        slug = slug,
-        currentHash = currentHash,
-        versions = versions,
-        undoCount = undoCount,
-        redoCount = redoCount,
-        entries = entries,
-        diffs = diffs,
-        repo = MIKIEDI_REPO,
-      })
+  local conflicts = {}
+  local okS, sResp = pcall(mikiedi.call, { op = "status" })
+  if okS and sResp.result and sResp.result.conflicts then conflicts = sResp.result.conflicts end
 
-      -- Sample the active theme's computed variables on the main document and
-      -- inline them into the panel: the iframe does not inherit the app's CSS.
-      -- Newer SilverBullet builds also inject the full theme CSS into the
-      -- #sb-theme container; that loads after these definitions, so it wins
-      -- there. On older builds these inline values are what the panel sees.
-      local themeVars = ""
-      pcall(function()
-        local cs = js.window.getComputedStyle(js.window.document.documentElement)
-        local names = {
-          "--root-color", "--root-background-color", "--subtle-color",
-          "--subtle-background-color", "--ui-surface-border-color", "--meta-subtle-color",
-          "--tone-success", "--tone-success-soft", "--tone-warning", "--tone-warning-soft",
-          "--tone-danger", "--tone-danger-soft", "--tone-info", "--tone-info-soft",
-          "--ui-accent-color", "--ui-font", "--editor-monospace-font", "--editor-font",
-        }
-        local defs = {}
-        for _, n in ipairs(names) do
-          local v = cs:getPropertyValue(n)
-          if type(v) == "string" and v ~= "" then
-            v = v:gsub("^%s+", ""):gsub("%s+$", "")
-            if v ~= "" then table.insert(defs, n .. ":" .. v) end
-          end
+  local settings = {}
+  local okSet, setResp = pcall(mikiedi.settings_snapshot)
+  if okSet and type(setResp) == "table" then settings = setResp end
+
+  return {
+    version = MIKIEDI_VERSION,
+    slug = slug,
+    currentHash = currentHash,
+    versions = versions,
+    undoCount = undoCount,
+    redoCount = redoCount,
+    entries = entries,
+    diffs = diffs,
+    conflicts = conflicts,
+    settings = settings,
+    repo = MIKIEDI_REPO,
+  }
+end
+
+mikiedi.panel_modes = { lhs = "0 0 340px", rhs = "0 0 340px", bhs = "0 0 240px", modal = "64px 25% 12% 25%" }
+
+mikiedi.show_panel = function(slot)
+  local ok, err = pcall(function()
+    slot = slot or "rhs"
+    local data = mikiedi.json(mikiedi.panel_payload())
+    local mode = mikiedi.panel_modes[slot] or "0 0 340px"
+
+    -- Sample the active theme's computed variables on the main document and
+    -- inline them as a fallback: the client also injects the full theme CSS
+    -- into the #sb-theme container on builds that support it, which loads
+    -- after these definitions and wins there.
+    local themeVars = ""
+    pcall(function()
+      local cs = js.window.getComputedStyle(js.window.document.documentElement)
+      local names = {
+        "--root-color", "--root-background-color", "--subtle-color",
+        "--subtle-background-color", "--meta-color", "--meta-subtle-color",
+        "--link-color", "--panel-border-color", "--modal-background-color",
+        "--modal-border-color", "--text-field-background-color",
+        "--tone-accent", "--tone-success", "--tone-success-soft",
+        "--tone-warning", "--tone-warning-soft", "--tone-danger", "--tone-danger-soft",
+        "--tone-info", "--tone-info-soft", "--ui-font", "--editor-monospace-font",
+      }
+      local defs = {}
+      for _, n in ipairs(names) do
+        local v = cs:getPropertyValue(n)
+        if type(v) == "string" then
+          v = v:gsub("^%s+", ""):gsub("%s+$", "")
+          if v ~= "" then table.insert(defs, n .. ":" .. v) end
         end
-        if #defs > 0 then
-          themeVars = ":root{" .. table.concat(defs, ";") .. "}"
-        end
-      end)
+      end
+      if #defs > 0 then themeVars = ":root{" .. table.concat(defs, ";") .. "}" end
+    end)
 
-      local html = "<style>" .. themeVars .. [[
+    local html = "<style>" .. themeVars .. [[
 /* Uses SilverBullet theme variables; the #sb-theme container below is where
    the client injects the active theme's CSS into this panel iframe. */
-#mikiedi-root { font-family: var(--ui-font, sans-serif); font-size: 12px; padding: 6px; color: var(--root-color, inherit); background: var(--root-background-color, transparent); }
-.mk-toolbar { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 6px; }
-.mk-toolbar button { cursor: pointer; }
-.mk-info { border: 1px solid var(--ui-surface-border-color, var(--subtle-color, #999)); border-radius: 4px; padding: 6px; margin-bottom: 6px; background: var(--subtle-background-color, transparent); }
-.mk-sect { font-weight: bold; margin: 8px 0 4px 0; border-bottom: 1px solid var(--ui-surface-border-color, var(--subtle-color, #999)); padding-bottom: 2px; }
-.mk-log { max-height: 200px; overflow-y: auto; }
-.mk-log table { width: 100%; border-collapse: collapse; }
-.mk-log td { padding: 1px 4px; border-bottom: 1px solid var(--ui-surface-border-color, var(--subtle-color, #999)); vertical-align: top; font-size: 11px; }
-.out-published { color: var(--tone-success); } .out-created { color: var(--tone-success); } .out-resolved { color: var(--tone-success); }
-.out-unchanged { color: var(--meta-subtle-color, var(--subtle-color)); } .out-deleted { color: var(--tone-warning); }
-.out-conflict { color: var(--tone-warning); font-weight: bold; } .out-error { color: var(--tone-danger); font-weight: bold; }
-.out-stale-editor { color: var(--tone-warning); } .out-adopt-required { color: var(--tone-warning); }
-.mk-rows .mk-row { cursor: pointer; padding: 2px 4px; border-radius: 3px; }
-.mk-rows .mk-row:hover { background: var(--subtle-background-color); }
-.mk-diff { font-family: var(--editor-monospace-font, var(--editor-font, monospace)); font-size: 11px; max-height: 260px; overflow: auto; border: 1px solid var(--ui-surface-border-color, var(--subtle-color, #999)); border-radius: 4px; background: var(--root-background-color, transparent); }
-.mk-diff .dl { white-space: pre-wrap; padding: 0 4px; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; height: 100%; }
+#mikiedi-root { display: flex; flex-direction: column; height: 100%; font-family: var(--ui-font, sans-serif); font-size: 13px; color: var(--root-color, inherit); background: var(--root-background-color, transparent); }
+.mk-icon, .mk-textbtn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; background: none; border: none; color: var(--subtle-color, #777); border-radius: 4px; cursor: pointer; font-family: inherit; font-size: 12px; padding: 0; }
+.mk-icon { width: 24px; height: 24px; flex: 0 0 auto; }
+.mk-icon:hover, .mk-textbtn:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); }
+.mk-icon svg { width: 15px; height: 15px; display: block; }
+.mk-icon.spinning svg { animation: mk-spin 0.9s linear infinite; }
+.mk-icon.spinning { pointer-events: none; opacity: 0.7; }
+@keyframes mk-spin { to { transform: rotate(360deg); } }
+
+.mk-top { display: flex; align-items: center; justify-content: space-between; padding: 7px 8px 7px 12px; border-bottom: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); flex: 0 0 auto; }
+.mk-title { display: flex; align-items: baseline; gap: 6px; cursor: pointer; user-select: none; }
+.mk-title .mk-name { color: var(--tone-accent, var(--link-color, #0059b8)); font-weight: 700; font-size: 13.5px; }
+.mk-title .mk-version { color: var(--meta-color, #999); font-size: 11px; position: relative; }
+.mk-title .mk-version:hover { color: var(--root-color, inherit); }
+.mk-dot { position: absolute; top: -3px; right: -6px; width: 7px; height: 7px; border-radius: 50%; background: var(--tone-danger, #b4232f); display: inline-block; }
+.mk-top-actions { display: flex; align-items: center; gap: 2px; }
+
+.mk-body { flex: 1 1 auto; overflow-y: auto; padding: 8px 10px; min-height: 0; }
+.mk-screen { display: flex; flex-direction: column; gap: 8px; }
+.mk-screen[hidden] { display: none; }
+
+.mk-bottom { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; border-top: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); background: var(--subtle-background-color, rgba(128,128,128,.06)); min-height: 34px; }
+.mk-bottom-left, .mk-bottom-right { display: flex; align-items: center; gap: 4px; }
+.mk-errdot { width: 8px; height: 8px; border-radius: 50%; background: var(--tone-danger, #b4232f); display: inline-block; flex: 0 0 auto; cursor: help; }
+.mk-tabs { display: flex; gap: 2px; margin-left: 4px; }
+.mk-tab { background: none; border: none; color: var(--subtle-color, #777); font-family: inherit; font-size: 12px; padding: 3px 10px; border-radius: 4px; cursor: pointer; position: relative; }
+.mk-tab:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); }
+.mk-tab.active { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); font-weight: 600; }
+.mk-tab .mk-badge { background: var(--tone-danger, #b4232f); color: #fff; border-radius: 7px; font-size: 9px; padding: 0 4px; margin-left: 4px; font-weight: 600; }
+
+.mk-dockmenu { position: absolute; top: 34px; right: 6px; z-index: 50; background: var(--modal-background-color, #fff); border: 1px solid var(--modal-border-color, #ccc); border-radius: 6px; box-shadow: 0 4px 16px var(--modal-shadow-color, rgba(0,0,0,.2)); padding: 4px; display: flex; flex-direction: column; min-width: 170px; }
+.mk-dockmenu[hidden] { display: none; }
+.mk-dockmenu button { display: flex; align-items: center; gap: 8px; background: none; border: none; color: var(--root-color, inherit); font-family: inherit; font-size: 12px; text-align: left; padding: 6px 8px; border-radius: 4px; cursor: pointer; }
+.mk-dockmenu button:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); }
+.mk-dockmenu button.active { background: var(--subtle-background-color, rgba(128,128,128,.12)); font-weight: 600; }
+.mk-dockmenu svg { width: 13px; height: 13px; color: var(--subtle-color, #777); flex: 0 0 auto; }
+
+.mk-sect { font-weight: 600; font-size: 12.5px; margin: 0; }
+.mk-note { color: var(--meta-color, #999); font-size: 11.5px; line-height: 1.45; }
+.mk-btns { display: flex; gap: 4px; }
+.mk-btns button, .mk-form button, .mk-conflict button { background: var(--button-background-color, #eee); border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); color: var(--button-color, inherit); font-family: inherit; font-size: 12px; padding: 4px 10px; border-radius: 4px; cursor: pointer; }
+.mk-btns button:hover, .mk-form button:hover, .mk-conflict button:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); }
+.mk-btns button:disabled, .mk-conflict button:disabled { opacity: 0.4; cursor: default; }
+.mk-primary { background: var(--primary-button-background-color, #0059b8) !important; color: var(--primary-button-color, #fff) !important; border-color: transparent !important; }
+
+.mk-log { max-height: 220px; overflow-y: auto; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: 6px; }
+.mk-log table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.mk-log td { padding: 3px 6px; border-bottom: 1px solid var(--panel-border-color, rgba(128,128,128,.15)); vertical-align: top; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-log td:nth-child(1) { width: 86px; }
+.mk-log td:nth-child(2) { width: 56px; }
+.mk-log td:nth-child(4) { width: 66px; }
+.mk-log tr[data-slug] { cursor: pointer; }
+.mk-log tr[data-slug]:hover td { background: var(--subtle-background-color, rgba(128,128,128,.08)); }
+.out-published, .out-created, .out-resolved { color: var(--tone-success); }
+.out-unchanged, .out-nochange { color: var(--meta-subtle-color, var(--subtle-color)); }
+.out-deleted, .out-conflict, .out-stale-editor, .out-adopt-required, .out-refresh-required { color: var(--tone-warning); }
+.out-conflict { font-weight: 600; }
+.out-error, .out-refused { color: var(--tone-danger); font-weight: 600; }
+
+.mk-rows { max-height: 150px; overflow-y: auto; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: 6px; }
+.mk-rows .mk-row { cursor: pointer; padding: 3px 8px; font-size: 11.5px; border-bottom: 1px solid var(--panel-border-color, rgba(128,128,128,.12)); }
+.mk-rows .mk-row:hover { background: var(--subtle-background-color, rgba(128,128,128,.08)); }
+.mk-current { color: var(--tone-success); font-weight: 600; }
+.mk-diffselline { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--subtle-color, #777); }
+.mk-diffselline select { background: var(--text-field-background-color, #fff); color: var(--root-color, inherit); border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: 4px; font-family: inherit; font-size: 11.5px; padding: 2px 4px; max-width: 100%; flex: 1 1 auto; }
+.mk-diff { font-family: var(--editor-monospace-font, monospace); font-size: 11px; max-height: 200px; overflow: auto; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: 6px; }
+.mk-diff .dl { white-space: pre-wrap; padding: 0 6px; }
 .mk-diff .add { background: var(--tone-success-soft); color: var(--tone-success); }
-.mk-diff .del { background: var(--tone-danger-soft); color: var(--tone-danger); text-decoration: none; }
+.mk-diff .del { background: var(--tone-danger-soft); color: var(--tone-danger); }
 .mk-diff .ctx { color: var(--meta-subtle-color, var(--subtle-color)); }
-.mk-diff .hdr { color: var(--tone-info, var(--ui-accent-color)); padding: 1px 4px; border-top: 1px solid var(--ui-surface-border-color, var(--subtle-color, #999)); background: var(--subtle-background-color); }
-.mk-btns { display: flex; gap: 4px; margin: 4px 0; }
-.mk-btns button:disabled { opacity: 0.4; cursor: default; }
-.mk-note { color: var(--meta-subtle-color, var(--subtle-color)); font-size: 11px; }
+.mk-diff .hdr { color: var(--tone-info, var(--subtle-color)); padding: 1px 6px; border-top: 1px solid var(--panel-border-color, rgba(128,128,128,.15)); background: var(--subtle-background-color); }
+
+.mk-conflict { border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.mk-conflict .mk-conflict-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.mk-conflict .mk-conflict-slug { font-weight: 600; cursor: pointer; color: var(--link-color, #0059b8); }
+.mk-conflict .mk-conflict-at { color: var(--meta-color, #999); font-size: 11px; }
+.mk-conflict .mk-btns { justify-content: flex-end; }
+
+.mk-form { display: flex; flex-direction: column; gap: 10px; }
+.mk-field { display: flex; flex-direction: column; gap: 3px; }
+.mk-field label { font-size: 11.5px; color: var(--subtle-color, #777); font-weight: 600; }
+.mk-field input[type=text], .mk-field input[type=password], .mk-field select, .mk-field textarea { background: var(--text-field-background-color, #fff); color: var(--root-color, inherit); border: 1px solid var(--panel-border-color, rgba(128,128,128,.25)); border-radius: 4px; font-family: inherit; font-size: 12px; padding: 5px 7px; width: 100%; }
+.mk-field input:focus, .mk-field select:focus, .mk-field textarea:focus { outline: 1px solid var(--tone-accent, #0059b8); border-color: var(--tone-accent, #0059b8); }
+.mk-field .mk-hint { font-size: 10.5px; color: var(--meta-color, #999); }
+.mk-row3 { display: flex; gap: 6px; align-items: center; }
+.mk-row3 input[type=number] { width: 70px; }
+.mk-check { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+
+.mk-help { font-size: 12px; line-height: 1.55; display: flex; flex-direction: column; gap: 8px; }
+.mk-help h3 { margin: 0; font-size: 12.5px; }
+.mk-help ul { margin: 0; padding-left: 18px; }
+.mk-help code { background: var(--subtle-background-color, rgba(128,128,128,.1)); border-radius: 3px; padding: 0 3px; font-family: var(--editor-monospace-font, monospace); font-size: 11px; }
+.mk-help a { color: var(--link-color, #0059b8); }
+
+.mk-releases { display: flex; flex-direction: column; gap: 8px; }
+.mk-release { border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: 6px; padding: 8px; }
+.mk-release .mk-release-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.mk-release .mk-tag { font-weight: 700; color: var(--tone-accent, #0059b8); }
+.mk-release .mk-when { color: var(--meta-color, #999); font-size: 11px; }
+.mk-release .mk-badge { font-size: 10px; font-weight: 600; border-radius: 8px; padding: 1px 7px; }
+.mk-release .mk-badge.current { background: var(--tone-success-soft); color: var(--tone-success); }
+.mk-release .mk-badge.latest { background: var(--tone-accent-soft, rgba(0,89,184,.12)); color: var(--tone-accent); }
+.mk-release pre { white-space: pre-wrap; font-family: var(--editor-monospace-font, monospace); font-size: 11px; margin: 4px 0 0 0; color: var(--root-color, inherit); }
+.mk-badge-plain { color: var(--meta-color, #999); }
 </style>
 <div id="sb-theme" hidden></div>
 <div id="mikiedi-root">
-  <div class="mk-toolbar">
-    <button data-act="config">Config</button>
-    <button data-act="help">Help</button>
-    <button data-act="issues">Issues</button>
-    <button data-act="info">Info</button>
-    <button data-act="refresh" title="Re-fetch log and versions">Refresh</button>
+  <div class="mk-top">
+    <div class="mk-title" id="mk-ver" title="Version — click for changelog">
+      <span class="mk-name">Mikiedi</span><span class="mk-version" id="mk-version"></span>
+    </div>
+    <div class="mk-top-actions" style="position:relative;">
+      <button class="mk-icon" data-act="dock" id="mk-dock" title="Dock panel — left, right, bottom, floating"></button>
+      <button class="mk-icon" data-act="close" title="Close panel"></button>
+      <div class="mk-dockmenu" id="mk-dockmenu" hidden></div>
+    </div>
   </div>
-  <div id="mk-info" hidden>
-    <b>Mikiedi</b> — a memory wiki editor. This SilverBullet space is a validated,
-    revision-guarded front-end for a Cadet assistant's memory store: publish, sync,
-    resolve conflicts, and inspect history. Never published itself; Cadet's copy is the
-    canonical one. <button data-act="repo">Open repo</button>
+  <div class="mk-body">
+    <section class="mk-screen" id="mk-screen-logs">
+      <div class="mk-sect" id="mk-versions"></div>
+      <div class="mk-btns" id="mk-undo"></div>
+      <div class="mk-diffselline" id="mk-diffsel"></div>
+      <div class="mk-diff" id="mk-diff"></div>
+      <div class="mk-sect">Operation log</div>
+      <div class="mk-log" id="mk-log"></div>
+    </section>
+    <section class="mk-screen" id="mk-screen-conflicts" hidden>
+      <div class="mk-note">Conflicts happen when a page changed in Cadet memory since this space last saw it. Resolving either way preserves the other version in the conflict page (Mikiedi/Conflicts/&lt;slug&gt;).</div>
+      <div id="mk-conflict-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </section>
+    <section class="mk-screen" id="mk-screen-settings" hidden>
+      <form class="mk-form" id="mk-form"></form>
+    </section>
+    <section class="mk-screen" id="mk-screen-help" hidden>
+      <div class="mk-help">]] .. mikiedi.help_html() .. [[</div>
+    </section>
+    <section class="mk-screen" id="mk-screen-changelog" hidden>
+      <div class="mk-note" id="mk-release-note"></div>
+      <div class="mk-releases" id="mk-releases"></div>
+    </section>
   </div>
-  <div id="mk-versions" class="mk-sect"></div>
-  <div id="mk-undo" class="mk-btns"></div>
-  <div id="mk-diffsel" class="mk-note"></div>
-  <div id="mk-diff" class="mk-diff"></div>
-  <div class="mk-sect">Log</div>
-  <div id="mk-log" class="mk-log"></div>
+  <div class="mk-bottom">
+    <div class="mk-bottom-left">
+      <button class="mk-icon" id="mk-refresh" title="Refresh — re-fetch log, versions and conflicts"></button>
+      <span class="mk-errdot" id="mk-err" hidden></span>
+      <button class="mk-icon" data-act="settings" id="mk-gear" title="Settings"></button>
+      <div class="mk-tabs">
+        <button class="mk-tab active" data-tab="logs">Logs</button>
+        <button class="mk-tab" data-tab="conflicts">Conflicts<span class="mk-badge" id="mk-confcount" hidden></span></button>
+      </div>
+    </div>
+    <div class="mk-bottom-right">
+      <button class="mk-icon" data-act="issues" title="Report an issue"></button>
+      <button class="mk-icon" data-act="repo" title="Repository home"></button>
+      <button class="mk-textbtn" data-act="help" title="Help and guide">Help</button>
+    </div>
+  </div>
 </div>
 <script id="mk-data" type="application/json">]] .. data .. [[</script>
 ]]
 
-      local script = [[
+    local script = [=[
 const raw = JSON.parse(document.getElementById("mk-data").textContent);
-const data = raw && raw.stringKeys ? raw.stringKeys : raw; // SB Lua->JS wraps the top-level table
-// Lua-built lists arrive as {1:..., 2:...} objects; normalize to real arrays.
+let data = raw && raw.stringKeys ? raw.stringKeys : raw;
 const fixArr = (v) => {
-  // SB serializes pure-Lua tables as {metatable, stringKeys, otherKeys, arrayPart}
-  // wrappers; unwrap those before the numeric-key normalization (diffs is built
-  // in Lua, while bridge-decoded lists arrive as plain JSON arrays).
   if (v && typeof v === "object" && !Array.isArray(v) && ("arrayPart" in v || "stringKeys" in v)) {
     const o = {};
     if (v.arrayPart) for (let i = 0; i < v.arrayPart.length; i++) o[i + 1] = v.arrayPart[i];
@@ -1008,119 +1078,558 @@ const fixArr = (v) => {
   }
   return v;
 };
-for (const k of Object.keys(data)) data[k] = fixArr(data[k]);
+data = fixArr(data) || data;
+// Empty Lua tables arrive as {} (truthy but not arrays); normalize list fields.
+const asArr = (x) => Array.isArray(x) ? x : (x && typeof x === "object" ? Object.keys(x).filter((k) => /^\d+$/.test(k)).sort((a, b) => a - b).map((k) => x[k]) : []);
 const call = (name, ...args) => syscall(name, ...args);
-const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const el = (id) => document.getElementById(id);
 
-// --- toolbar ---
-document.querySelectorAll(".mk-toolbar button").forEach((b) => {
-  b.addEventListener("click", async () => {
-    const act = b.dataset.act;
-    if (act === "config") { await call("editor.invokeCommand", "Workbench: Configuration"); }
-    else if (act === "help") { await call("editor.invokeCommand", "Mikiedi: Open help"); }
-    else if (act === "issues") { await call("editor.openUrl", data.repo + "/issues"); }
-    else if (act === "repo") { await call("editor.openUrl", data.repo); }
-    else if (act === "info") { const i = el("mk-info"); i.hidden = !i.hidden; }
-    else if (act === "refresh") { await call("editor.invokeCommand", "Mikiedi: Show panel"); }
-  });
-});
-
-// --- log ---
-const logTbody = [];
-logTbody.push("<table>");
-for (const e of (data.entries || []).slice().reverse()) {
-  const det = esc(e.detail || "").slice(0, 80);
-  logTbody.push("<tr class='mk-row' data-slug='" + esc(e.slug || "") + "'>" +
-    "<td>" + esc((e.at || "").replace("T", " ").replace("Z", "")) + "</td>" +
-    "<td>" + esc(e.op || "") + "</td>" +
-    "<td>" + esc(e.slug || "") + "</td>" +
-    "<td class='out-" + esc(e.outcome || "") + "'>" + esc(e.outcome || "") + "</td>" +
-    "<td>" + det + "</td></tr>");
+const ICONS = {
+  dock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  bug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 2 1.88 1.88M14.12 3.88 16 2M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6z"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M17.47 9c1.93-.2 3.53-1.9 3.53-4"/><path d="M22 13h-4"/><path d="M21 21c0-2.1-1.7-3.9-3.8-4"/></svg>',
+  github: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>',
+  left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>',
+  right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>',
+  bottom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15h18"/></svg>',
+  float: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 3l18 18M21 3L3 21" opacity="0.35"/><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>',
+};
+for (const [act, svg] of Object.entries(ICONS)) {
+  const btn = document.querySelector('[data-act="' + act + '"]');
+  if (btn) btn.innerHTML = svg;
 }
-logTbody.push("</table>");
-el("mk-log").innerHTML = logTbody.join("");
-el("mk-log").addEventListener("click", (ev) => {
-  const row = ev.target.closest("tr");
-  const slug = row && row.dataset.slug;
-  if (slug) call("editor.navigate", slug);
-});
+el("mk-refresh").innerHTML = ICONS.refresh;
+el("mk-gear").innerHTML = ICONS.gear;
+el("mk-version").textContent = "v" + (data.version || "0.0.0");
 
-// --- versions + undo/redo ---
-const versions = data.versions || [];
-const vHead = el("mk-versions");
-if (data.slug) {
-  vHead.textContent = "Versions — " + data.slug;
-} else {
-  vHead.textContent = "Versions (open a publishable page to see its history)";
-}
-const rows = [];
-rows.push("<div class='mk-rows'>");
-versions.slice().reverse().forEach((v, idx) => {
-  const realIdx = versions.length - 1 - idx;
-  const cur = v.hash !== null && v.hash === data.currentHash ? " ·current" : "";
-  rows.push("<div class='mk-row' data-hash='" + esc(v.hash || "") + "'><b>v" + realIdx + "</b> · " +
-    esc((v.ts || "").replace("T", " ").slice(0, 19)) + " · " + esc(v.op || "") + "/" + esc(v.outcome || "") +
-    (v.hash === null ? " · deleted" : "") + cur + "</div>");
-});
-if (versions.length === 0 && data.slug) {
-  rows.push("<div class='mk-note'>No recorded versions yet (version retention may be 'never', or the page was never published from here).</div>");
-}
-rows.push("</div>");
-const container = document.createElement("div");
-container.innerHTML = rows.join("");
-vHead.insertAdjacentElement("afterend", container);
-container.addEventListener("click", (ev) => {
-  const row = ev.target.closest(".mk-row");
-  if (row && row.dataset.hash !== undefined && data.slug) call("editor.navigate", data.slug);
-});
+// --- state ---
+let screen = "logs";
+let updates = null;
+let spinTimer = null;
 
-const undoBtn = document.createElement("button");
-undoBtn.textContent = "Undo (" + (data.undoCount || 0) + ")";
-undoBtn.disabled = !(data.undoCount > 0);
-undoBtn.addEventListener("click", () => call("editor.invokeCommand", "Mikiedi: Undo current page"));
-const redoBtn = document.createElement("button");
-redoBtn.textContent = "Redo (" + (data.redoCount || 0) + ")";
-redoBtn.disabled = !(data.redoCount > 0);
-redoBtn.addEventListener("click", () => call("editor.invokeCommand", "Mikiedi: Redo current page"));
-el("mk-undo").appendChild(undoBtn);
-el("mk-undo").appendChild(redoBtn);
-
-// --- diff viewer ---
-const diffs = data.diffs || [];
-const sel = document.createElement("select");
-for (const d of diffs) {
-  const o = document.createElement("option");
-  o.value = d.label;
-  o.textContent = d.label;
-  sel.appendChild(o);
+function setSpin(on) {
+  const b = el("mk-refresh");
+  b.classList.toggle("spinning", !!on);
+  b.title = on ? "Refreshing…" : "Refresh — re-fetch log, versions and conflicts";
 }
-el("mk-diffsel").innerHTML = "";
-el("mk-diffsel").appendChild(sel);
-el("mk-diffsel").insertAdjacentHTML("beforeend", " <span>compare</span>");
-const renderDiff = () => {
-  const d = diffs.find((x) => x.label === sel.value);
-  const out = [];
-  if (!d) { el("mk-diff").innerHTML = "<div class='ctx'>No diffs available.</div>"; return; }
-  out.push("<div class='hdr'>@@ " + esc(d.label) + " @@</div>");
-  for (const h of d.hunks || []) {
-    out.push("<div class='hdr'>@@ -" + h.aStart + " +" + h.bStart + " @@</div>");
-    for (const l of h.lines || []) {
-      const sign = l.type === "add" ? "+" : l.type === "del" ? "-" : " ";
-      out.push("<div class='dl " + l.type + "'>" + sign + " " + esc(l.text) + "</div>");
+function flashSpin(ms) {
+  setSpin(true);
+  clearTimeout(spinTimer);
+  spinTimer = setTimeout(() => { if (!el("mk-refresh").classList.contains("busy")) setSpin(false); }, ms || 1800);
+}
+
+function show(name) {
+  screen = name;
+  document.querySelectorAll(".mk-screen").forEach((s) => { s.hidden = true; });
+  const target = el("mk-screen-" + name);
+  if (target) target.hidden = false;
+  document.querySelectorAll(".mk-tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+  if (name === "changelog") renderReleases();
+}
+
+function showErr(msg) {
+  const dot = el("mk-err");
+  dot.hidden = false;
+  dot.title = "Bridge not reachable: " + msg + " (last checked " + new Date().toLocaleTimeString() + ")";
+}
+function clearErr() { el("mk-err").hidden = true; }
+
+// --- update check (GitHub releases; cached ~1h in clientStore) ---
+const UPD_KEY = "mikiedi.updates";
+function verCmp(a, b) {
+  const pa = String(a).split(/[.\-+]/), pb = String(b).split(/[.\-+]/);
+  for (let i = 0; i < 3; i++) {
+    const x = parseInt(pa[i], 10) || 0, y = parseInt(pb[i], 10) || 0;
+    if (x !== y) return x - y;
+  }
+  return 0;
+}
+async function loadUpdates(force) {
+  try {
+    const cached = fixArr(await call("clientStore.get", UPD_KEY));
+    if (!force && cached && Date.now() - (cached.fetchedAt || 0) < 3600e3) updates = cached;
+    if (!updates) {
+      const resp = await call("sandboxFetch.fetch", "https://api.github.com/repos/wyattkuhns/Mikiedi/releases?per_page=20");
+      const releases = JSON.parse(atob(resp.base64Body || ""));
+      updates = { fetchedAt: Date.now(), releases: (Array.isArray(releases) ? releases : []).map((r) => ({ tag: r.tag_name, name: r.name, at: r.published_at, body: r.body })) };
+      await call("clientStore.set", UPD_KEY, updates);
+    }
+  } catch (e) {
+    if (!updates && el("mk-err").hidden) {
+      // Fetching releases failing is not a bridge failure; only surface it on
+      // the changelog screen itself (renderReleases handles the empty case).
     }
   }
-  el("mk-diff").innerHTML = out.join("");
-};
-sel.addEventListener("change", renderDiff);
-renderDiff();
-]]
+  applyUpdateDot();
+}
+function applyUpdateDot() {
+  const dot = document.createElement("span");
+  dot.className = "mk-dot";
+  dot.id = "mk-updot";
+  const old = el("mk-updot");
+  if (old) old.remove();
+  if (updates && updates.releases && updates.releases.length) {
+    const latest = String(updates.releases[0].tag || "").replace(/^v/, "");
+    if (latest && verCmp(latest, data.version || "0.0.0") > 0) {
+      dot.title = "Update available: v" + latest + " — click to view changelog";
+      el("mk-version").appendChild(dot);
+    }
+  }
+}
+async function renderReleases() {
+  await loadUpdates(false);
+  const list = el("mk-releases"), note = el("mk-release-note");
+  list.innerHTML = ""; note.textContent = "";
+  const rel = asArr(updates && updates.releases);
+  if (rel.length === 0) {
+    note.innerHTML = "No releases yet — this install runs from the dev branch.<br>Repo releases: <a href='" + esc(data.repo) + "/releases' target='_blank'>" + esc(data.repo) + "/releases</a>";
+    return;
+  }
+  const latestTag = String(rel[0].tag || "").replace(/^v/, "");
+  for (const r of rel) {
+    const tag = String(r.tag || "").replace(/^v/, "");
+    const box = document.createElement("div");
+    box.className = "mk-release";
+    const when = r.at ? esc(String(r.at).slice(0, 10)) : "";
+    const badges = [];
+    if (tag === String(data.version || "")) badges.push("<span class='mk-badge current'>installed</span>");
+    if (tag === latestTag) badges.push("<span class='mk-badge latest'>latest</span>");
+    box.innerHTML = "<div class='mk-release-head'><span class='mk-tag'>v" + esc(tag) + "</span>" +
+      "<span class='mk-when'>" + when + "</span>" + badges.join("") + "</div>" +
+      (r.body ? "<pre>" + esc(String(r.body).slice(0, 1200)) + "</pre>" : "");
+    list.appendChild(box);
+  }
+}
 
-      editor.showPanel("rhs", "0 0 340px", html, script)
-    end)
-    if not ok then editor.alert("Mikiedi error: " .. tostring(err)) end
+// --- renderers ---
+function renderVersions() {
+  const versions = asArr(data.versions);
+  const head = el("mk-versions");
+  head.textContent = data.slug ? "Versions — " + data.slug : "Versions (open a publishable page to see its history)";
+  const undoBox = el("mk-undo");
+  undoBox.innerHTML = "";
+  const undoBtn = document.createElement("button");
+  undoBtn.textContent = "Undo (" + (data.undoCount || 0) + ")";
+  undoBtn.disabled = !(data.undoCount > 0);
+  undoBtn.addEventListener("click", async () => {
+    undoBtn.disabled = true;
+    try { await call("editor.invokeCommand", "Mikiedi: Undo current page"); } catch (e) {}
+    await refreshData(false);
+  });
+  const redoBtn = document.createElement("button");
+  redoBtn.textContent = "Redo (" + (data.redoCount || 0) + ")";
+  redoBtn.disabled = !(data.redoCount > 0);
+  redoBtn.addEventListener("click", async () => {
+    redoBtn.disabled = true;
+    try { await call("editor.invokeCommand", "Mikiedi: Redo current page"); } catch (e) {}
+    await refreshData(false);
+  });
+  undoBox.appendChild(undoBtn);
+  undoBox.appendChild(redoBtn);
+
+  const rows = versions.slice().reverse().map((v, idx) => {
+    const realIdx = versions.length - 1 - idx;
+    const cur = v.hash !== null && v.hash === data.currentHash ? " <span class='mk-current'>·current</span>" : "";
+    return "<div class='mk-row' data-hash='" + esc(v.hash || "") + "'><b>v" + realIdx + "</b> · " +
+      esc((v.ts || "").replace("T", " ").slice(0, 19)) + " · " + esc(v.op || "") + "/" + esc(v.outcome || "") +
+      (v.hash === null ? " · deleted" : "") + cur + "</div>";
+  });
+  if (versions.length === 0 && data.slug) {
+    rows.push("<div class='mk-row'>No recorded versions yet (version retention may be 'never', or the page was never published from here).</div>");
+  }
+  let box = document.querySelector("#mk-screen-logs .mk-rows");
+  if (!box) {
+    box = document.createElement("div");
+    box.className = "mk-rows";
+    head.insertAdjacentElement("afterend", box);
+  }
+  box.innerHTML = rows.join("");
+  box.onclick = (ev) => {
+    const row = ev.target.closest(".mk-row");
+    if (row && row.dataset.hash !== undefined && data.slug) call("editor.navigate", data.slug);
+  };
+
+  const diffs = asArr(data.diffs);
+  const selWrap = el("mk-diffsel");
+  const diffBox = el("mk-diff");
+  if (diffs.length === 0) {
+    selWrap.innerHTML = "";
+    diffBox.innerHTML = "<div class='dl ctx' style='padding:6px'>No diffs available.</div>";
+  } else {
+    selWrap.innerHTML = "<select id='mk-diffselect'></select><span>compare</span>";
+    const sel = el("mk-diffselect");
+    for (const d of diffs) {
+      const o = document.createElement("option");
+      o.value = d.label; o.textContent = d.label;
+      sel.appendChild(o);
+    }
+    const renderDiff = () => {
+      const d = diffs.find((x) => x.label === sel.value);
+      const out = [];
+      if (!d) { diffBox.innerHTML = "<div class='dl ctx' style='padding:6px'>No diffs available.</div>"; return; }
+      out.push("<div class='hdr'>@@ " + esc(d.label) + " @@</div>");
+      for (const h of d.hunks || []) {
+        out.push("<div class='hdr'>@@ -" + h.aStart + " +" + h.bStart + " @@</div>");
+        for (const l of h.lines || []) {
+          const sign = l.type === "add" ? "+" : l.type === "del" ? "-" : " ";
+          out.push("<div class='dl " + l.type + "'>" + sign + " " + esc(l.text) + "</div>");
+        }
+      }
+      diffBox.innerHTML = out.join("");
+    };
+    sel.addEventListener("change", renderDiff);
+    renderDiff();
+  }
+}
+
+function renderLog() {
+  const logBox = el("mk-log");
+  const logRows = ["<table><tbody>"];
+  for (const e of asArr(data.entries).slice().reverse()) {
+    const det = esc(e.detail || "").slice(0, 90);
+    logRows.push("<tr data-slug='" + esc(e.slug || "") + "'>" +
+      "<td>" + esc((e.at || "").slice(5, 19).replace("T", " ")) + "</td>" +
+      "<td>" + esc(e.op || "") + "</td>" +
+      "<td>" + esc(e.slug || "") + "</td>" +
+      "<td class='out-" + esc(e.outcome || "") + "'>" + esc(e.outcome || "") + "</td>" +
+      "<td>" + det + "</td></tr>");
+  }
+  logRows.push("</tbody></table>");
+  logBox.innerHTML = logRows.join("");
+  logBox.onclick = (ev) => {
+    const row = ev.target.closest("tr");
+    const slug = row && row.dataset.slug;
+    if (slug) call("editor.navigate", slug);
+  };
+}
+
+function renderConflicts() {
+  const list = el("mk-conflict-list");
+  const conflicts = asArr(data.conflicts);
+  const badge = el("mk-confcount");
+  if (conflicts.length > 0) { badge.hidden = false; badge.textContent = String(conflicts.length); }
+  else badge.hidden = true;
+  if (conflicts.length === 0) {
+    list.innerHTML = "<div class='mk-note'>No unresolved conflicts.</div>";
+    return;
+  }
+  list.innerHTML = "";
+  for (const c of conflicts) {
+    const box = document.createElement("div");
+    box.className = "mk-conflict";
+    box.innerHTML = "<div class='mk-conflict-head'><span class='mk-conflict-slug'>" + esc(c.slug) + "</span>" +
+      "<span class='mk-conflict-at'>" + esc(c.at || "") + "</span></div>" +
+      "<div class='mk-btns'><button data-a='keep-cadet'>Keep Cadet's</button><button data-a='publish-sb' class='mk-primary'>Publish this space's</button></div>";
+    box.querySelector(".mk-conflict-slug").addEventListener("click", () => call("editor.navigate", c.slug));
+    box.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        const r = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel resolve", [c.slug, b.dataset.a]));
+        if (r && r.ok === false) await call("editor.flashNotification", "Mikiedi: " + (r.err || "resolve failed"));
+        else await call("editor.flashNotification", "Mikiedi: conflict resolved (" + b.dataset.a + ")");
+      } catch (e) {
+        await call("editor.flashNotification", "Mikiedi: " + (e && e.message ? e.message : "resolve failed"));
+      }
+      await refreshData(false);
+    }));
+    list.appendChild(box);
+  }
+}
+
+function renderSettings() {
+  const s = data.settings || {};
+  const units = ["seconds", "minutes", "hours", "days", "years", "forever", "never"];
+  const unitOpts = (cur) => units.map((u) => "<option" + (u === cur ? " selected" : "") + ">" + u + "</option>").join("");
+  el("mk-form").innerHTML =
+    "<div class='mk-field'><label>Bridge URL</label><input type='text' id='mk-set-url' value='" + esc(s.bridgeUrl || "") + "' placeholder='https://…/webhooks/plugins/mikiedi/bridge'><div class='mk-hint'>The Cadet bridge ingress endpoint this space publishes through.</div></div>" +
+    "<div class='mk-field'><label>Bridge token</label><input type='password' id='mk-set-token' value='' placeholder='unchanged — leave blank to keep'><div class='mk-hint'>Write-only: the stored token is never shown back.</div></div>" +
+    "<div class='mk-field'><label>Pull exclusions (comma-separated slug prefixes)</label><input type='text' id='mk-set-excl' value='" + esc(s.pullExclusions || "") + "'><div class='mk-hint'>Slugs and prefixes the Pull command will not fetch.</div></div>" +
+    "<div class='mk-field'><label>Auto-refresh after publish</label><div class='mk-check'><input type='checkbox' id='mk-set-refresh'" + (s.autoRefresh ? " checked" : "") + "><span>Pull the refreshed page after each state-changing operation</span></div></div>" +
+    "<div class='mk-field'><label>Log retention</label><div class='mk-row3'><input type='number' id='mk-set-la' min='1' value='" + esc(s.logRetentionAmount || "30") + "'><select id='mk-set-lu'>" + unitOpts(s.logRetentionUnit || "days") + "</select></div><div class='mk-hint'>How long the Cadet side keeps the operation log. 'never' stops recording new entries.</div></div>" +
+    "<div class='mk-field'><label>Version retention</label><div class='mk-row3'><input type='number' id='mk-set-va' min='1' value='" + esc(s.versionRetentionAmount || "90") + "'><select id='mk-set-vu'>" + unitOpts(s.versionRetentionUnit || "forever") + "</select></div><div class='mk-hint'>How long full page versions are kept (diffs, undo/redo). 'never' disables undo/redo.</div></div>" +
+    "<div class='mk-btns'><button type='submit' class='mk-primary' id='mk-set-save'>Save</button></div>";
+  el("mk-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = el("mk-set-save");
+    btn.disabled = true;
+    const fields = [
+      ["bridgeUrl", el("mk-set-url").value.trim()],
+      ["pullExclusions", el("mk-set-excl").value],
+      ["autoRefresh", el("mk-set-refresh").checked],
+      ["logRetentionAmount", el("mk-set-la").value],
+      ["logRetentionUnit", el("mk-set-lu").value],
+      ["versionRetentionAmount", el("mk-set-va").value],
+      ["versionRetentionUnit", el("mk-set-vu").value],
+    ];
+    try {
+      for (const [k, v] of fields) await call("config.persist", "mikiedi." + k, v);
+      const tok = el("mk-set-token").value.trim();
+      if (tok) await call("config.persist", "mikiedi.bridgeToken", tok);
+      await call("editor.flashNotification", "Mikiedi: settings saved");
+      await refreshData(false);
+    } catch (e) {
+      await call("editor.flashNotification", "Mikiedi: saving failed — " + (e && e.message ? e.message : e));
+    }
+    btn.disabled = false;
+  });
+}
+
+function renderAll() {
+  el("mk-version").textContent = "v" + (data.version || "0.0.0");
+  applyUpdateDot();
+  renderVersions();
+  renderLog();
+  renderConflicts();
+  renderSettings();
+}
+
+async function refreshData(spin) {
+  if (spin) setSpin(true);
+  try {
+    const fresh = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel data"));
+    if (fresh && typeof fresh === "object") data = fresh;
+    bridgeFails = 0;
+    clearErr();
+  } catch (e) {
+    // One miss is not an outage (boot races, tab wake-ups); the dot needs two.
+    bridgeFails++;
+    if (bridgeFails >= 2) showErr(e && e.message ? e.message : String(e));
+  }
+  renderAll();
+  if (spin) setSpin(false);
+}
+
+// --- poll: bridge reachability + sync activity ---
+let lastRefreshAt = null;
+let bridgeFails = 0;
+async function poll() {
+  try {
+    const st = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel poll"));
+    if (!st) throw new Error("no status");
+    bridgeFails = 0;
+    clearErr();
+    if (st.pendingRefresh === true) {
+      setSpin(true);
+    } else if (st.bridgeOk === true) {
+      const at = st.lastRefreshAt || null;
+      if (lastRefreshAt && at && at !== lastRefreshAt) flashSpin(1600);
+      else if (!el("mk-refresh").classList.contains("busy")) setSpin(false);
+      lastRefreshAt = at;
+    } else {
+      showErr("bridge reports itself unreachable");
+    }
+    // Conflicts badge can change in the background
+    const n = asArr(st.conflicts).length;
+    const badge = el("mk-confcount");
+    if (n > 0) { badge.hidden = false; badge.textContent = String(n); } else badge.hidden = true;
+  } catch (e) {
+    // One miss is not an outage (boot races, tab wake-ups); the dot needs two.
+    bridgeFails++;
+    setSpin(false);
+    if (bridgeFails >= 2) showErr(e && e.message ? e.message : String(e));
+  }
+}
+
+// --- header interactions ---
+el("mk-ver").addEventListener("click", () => show("changelog"));
+document.querySelector('[data-act="close"]').addEventListener("click", () => call("editor.invokeCommand", "Mikiedi: Hide panel"));
+
+const dockMenu = el("mk-dockmenu");
+function renderDockMenu() {
+  const items = [
+    ["lhs", "Left sidebar", ICONS.left],
+    ["rhs", "Right sidebar", ICONS.right],
+    ["bhs", "Bottom", ICONS.bottom],
+    ["modal", "Floating window", ICONS.float],
+  ];
+  const cur = (data.settings && data.settings.dock) || "rhs";
+  dockMenu.innerHTML = items.map(([slot, label, svg]) =>
+    "<button data-slot='" + slot + "'" + (slot === cur ? " class='active'" : "") + ">" + svg + label + "</button>").join("");
+  dockMenu.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
+    dockMenu.hidden = true;
+    try {
+      await call("config.persist", "mikiedi.dock", b.dataset.slot);
+    } catch (e) {}
+    await call("editor.invokeCommand", "Mikiedi: Dock panel", [b.dataset.slot]);
+  }));
+}
+el("mk-dock").addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  renderDockMenu();
+  dockMenu.hidden = !dockMenu.hidden;
+});
+document.addEventListener("click", (ev) => {
+  if (!dockMenu.hidden && !dockMenu.contains(ev.target) && ev.target !== el("mk-dock")) dockMenu.hidden = true;
+});
+
+// --- toolbar actions ---
+document.querySelectorAll(".mk-bottom-right button").forEach((b) => {
+  b.addEventListener("click", () => {
+    const act = b.dataset.act;
+    if (act === "settings") show("settings");
+    else if (act === "help") show("help");
+    else if (act === "issues") call("editor.openUrl", (data.repo || "") + "/issues");
+    else if (act === "repo") call("editor.openUrl", data.repo || "");
+  });
+});
+el("mk-gear").addEventListener("click", () => show("settings"));
+el("mk-refresh").addEventListener("click", async () => {
+  flashSpin(0);
+  el("mk-refresh").classList.add("busy");
+  await refreshData(true);
+  el("mk-refresh").classList.remove("busy");
+  if (screen === "changelog") await loadUpdates(true);
+});
+document.querySelectorAll(".mk-tab").forEach((t) => t.addEventListener("click", () => show(t.dataset.tab)));
+
+// --- boot ---
+renderAll();
+renderSettings();
+loadUpdates(false);
+// The first syscall can race the panel's listener; give it a beat.
+setTimeout(poll, 2500);
+setInterval(poll, 30000);
+]=]
+
+    editor.showPanel(slot, mode, html, script)
+  end)
+  if not ok then editor.alert("Mikiedi error: " .. tostring(err)) end
+end
+
+command.define {
+  name = "Mikiedi: Show panel",
+  run = function()
+    local ok, dock = pcall(config.get, "mikiedi.dock", "rhs")
+    local slot = (ok and type(dock) == "string" and dock ~= "") and dock or "rhs"
+    mikiedi.show_panel(slot)
+    return true
   end,
 }
+
+command.define {
+  name = "Mikiedi: Hide panel",
+  hide = true,
+  run = function()
+    pcall(editor.hidePanel, "lhs")
+    pcall(editor.hidePanel, "rhs")
+    pcall(editor.hidePanel, "bhs")
+    pcall(editor.hidePanel, "modal")
+    return true
+  end,
+}
+
+command.define {
+  name = "Mikiedi: Dock panel",
+  hide = true,
+  run = function(args)
+    local slot = "rhs"
+    if type(args) == "table" then
+      local a = args[1] or (args.arrayPart and args.arrayPart[1]) or ""
+      a = tostring(a)
+      if a == "lhs" or a == "rhs" or a == "bhs" or a == "modal" then slot = a end
+    end
+    for _, s in ipairs({ "lhs", "rhs", "bhs", "modal" }) do
+      if s ~= slot then pcall(editor.hidePanel, s) end
+    end
+    mikiedi.show_panel(slot)
+    return true
+  end,
+}
+
+command.define {
+  name = "Mikiedi: Panel data",
+  hide = true,
+  run = function()
+    return mikiedi.panel_payload()
+  end,
+}
+
+command.define {
+  name = "Mikiedi: Panel poll",
+  hide = true,
+  run = function()
+    local conflicts, lastRefreshAt, pendingRefresh = {}, nil, nil
+    local bridgeOk = true
+    local okS, sResp = pcall(mikiedi.call, { op = "status" })
+    if okS and sResp.result then
+      conflicts = sResp.result.conflicts or {}
+      pendingRefresh = sResp.result.pendingRefresh
+      if sResp.result.lastRefresh then lastRefreshAt = sResp.result.lastRefresh.at end
+    else
+      bridgeOk = false
+    end
+    return { bridgeOk = bridgeOk, conflicts = conflicts, lastRefreshAt = lastRefreshAt, pendingRefresh = pendingRefresh }
+  end,
+}
+
+command.define {
+  name = "Mikiedi: Panel resolve",
+  hide = true,
+  run = function(args)
+    local slug, action = "", "keep-cadet"
+    if type(args) == "table" then
+      local a1 = args[1] or (args.arrayPart and args.arrayPart[1]) or ""
+      local a2 = args[2] or (args.arrayPart and args.arrayPart[2]) or ""
+      slug, action = tostring(a1), tostring(a2)
+      if action ~= "keep-cadet" and action ~= "publish-sb" then action = "keep-cadet" end
+    end
+    if slug == "" then return { ok = false, err = "no conflict slug given" } end
+    local ok, err = pcall(function()
+      local payload = { op = "resolve", slug = slug, action = action }
+      if action == "publish-sb" then
+        local okr, sbText = pcall(space.readPage, slug)
+        if not okr or type(sbText) ~= "string" then error("no SilverBullet copy of '" .. slug .. "' found to publish", 0) end
+        payload.content = sbText
+      end
+      local rf = mikiedi.refresh_flag()
+      if rf ~= nil then payload.refresh = rf end
+      local resp = mikiedi.call(payload)
+      local r = resp.result.pages[1]
+      if r.status ~= "resolved" then error("'" .. tostring(r.status) .. "': " .. tostring(r.detail), 0) end
+      if action == "keep-cadet" then
+        local pr = mikiedi.call({ op = "page", slug = slug })
+        if pr.result.content ~= nil then space.writePage(slug, pr.result.content) end
+      end
+      pcall(space.deletePage, "Mikiedi/Conflicts/" .. slug)
+    end)
+    if not ok then return { ok = false, err = tostring(err) } end
+    return { ok = true }
+  end,
+}
+
+mikiedi.help_html = function()
+  local parts = {
+    [[<div><b>Mikiedi</b> is the bridge between this SilverBullet space and a Cadet assistant's memory store. Pages you publish here are validated, revision-guarded (CAS), snapshotted, journaled, and versioned on the Cadet side. Conflicts are preserved, never auto-resolved. This space is a front-end: Cadet's copy is the canonical one.</div>]],
+    [[<div><h3>Panel layout</h3><ul>
+<li><b>Header:</b> the version badge opens the changelog screen; the panel icon moves the panel (left / right / bottom / floating); X closes it. Your placement is remembered.</li>
+<li><b>Bottom bar:</b> the circular arrow refreshes (it also spins on its own while a sync runs in the background, and turns into a red dot when the bridge is unreachable), the gear opens Settings, and the tabs switch between Logs and Conflicts. The bug icon opens the issue tracker, the cat icon the repository, and Help opens this screen.</li>
+</ul></div>]],
+    [[<div><h3>Logs tab</h3><ul>
+<li><b>Versions</b> — the current page's recorded history; the diff viewer compares any two of the ten most recent states. Undo/redo step the Cadet copy back and forward.</li>
+<li><b>Operation log</b> — recent bridge operations; click a row to open that page.</li>
+</ul></div>]],
+    [[<div><h3>Commands</h3><ul>
+<li><code>Mikiedi: Pull all pages from Cadet</code> — fetch the whole store into this space (local edits never overwritten).</li>
+<li><code>Mikiedi: Publish current page</code> / <code>Publish pages…</code> — validated, CAS-guarded publish.</li>
+<li><code>Mikiedi: Refresh from Cadet</code> — pull the canonical version with conflict safety.</li>
+<li><code>Mikiedi: Delete page from Cadet</code> — CAS-guarded deletion, pre-image kept.</li>
+<li><code>Mikiedi: Apply retention now</code> — prune the Cadet-side log and versions per Settings.</li>
+<li><code>Mikiedi: Status</code> / <code>Mikiedi: Adopt Cadet state</code> — sync diagnostics and baseline recording.</li>
+</ul></div>]],
+    [[<div><h3>Settings</h3><ul>
+<li><b>Bridge URL + token</b> — the Cadet ingress endpoint and its bearer token. The token is write-only: it is never displayed back.</li>
+<li><b>Pull exclusions</b> — slug prefixes the Pull command will not fetch.</li>
+<li><b>Retention</b> — separate policy for the log (the operation journal) and versions (full page copies behind diffs and undo/redo). Each takes an amount plus a unit, or <code>forever</code> / <code>never</code>. <code>never</code> on the log stops recording; <code>never</code> on versions disables undo/redo.</li>
+</ul></div>]],
+    [[<div><h3>Root pages</h3><div>The assistant's workspace-root files — <code>now</code>, <code>soul</code>, <code>identity</code>, <code>heartbeat</code> — are included as regular editable pages. They have no frontmatter and cannot be deleted through the bridge; publishing them writes straight back to the assistant's live state files.</div></div>]],
+    [[<div><h3>Multiple tabs / sessions</h3><div>If two SilverBullet tabs have the same page open, publishing from a stale tab is refused with a 'refresh first' advisory inside a short window after the other tab's publish. Nothing is overwritten silently; refresh and publish again.</div></div>]],
+    [[<div>Repo: <a href="]] .. MIKIEDI_REPO .. [[" target="_blank">]] .. MIKIEDI_REPO .. [[</a></div>]],
+  }
+  return table.concat(parts, "\n")
+end
 
 local function apply_undo_redo(label, op)
   local name = editor.getCurrentPage()

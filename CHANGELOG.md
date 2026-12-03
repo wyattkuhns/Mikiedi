@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.6 — 2026-12-03
+
+- **Version-update dot tucked in.** The dot on the version badge floated
+  above and to the right of the text (top -3px, right -6px), reading as a
+  stray dot between the badge and the panel's icon row. It now anchors to
+  the version text's own edge (top -2px, right -2px), so placement holds at
+  any screen scale instead of drifting with the surrounding chrome.
+- **Dock menu selected marker follows the real placement.** The dock menu
+  marked whichever placement the panel payload's cached snapshot claimed —
+  a dock move re-renders from that cache, so the old placement stayed
+  highlighted. The cache's dock field is now synced to the slot actually
+  being rendered, and the menu prefers the iframe's own data-slot (the DOM
+  truth) over the snapshot.
+
 ## 0.5.5 — 2026-12-03
 
 - **Dynamic "More" on notices.** The More button on single-line-clamped

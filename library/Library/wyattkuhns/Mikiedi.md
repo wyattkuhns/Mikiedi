@@ -763,7 +763,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.5.5"
+local MIKIEDI_VERSION = "0.5.6"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -960,6 +960,10 @@ mikiedi.panel_build = function(slot, opts)
       payload = mikiedi.panel_payload()
       mikiedi.last_payload = payload
     end
+    -- A dock move re-renders from this cache: sync its dock field to the
+    -- slot we're actually building, or the panel's dock menu marks the old
+    -- placement as selected (purely visual, but confusing).
+    if type(payload.settings) == "table" then payload.settings.dock = slot end
     local data = mikiedi.json(payload)
     local mode = mikiedi.panel_modes[slot] or "0 0 340px"
     -- Remembered sidebar width (set by the drag resizer, "Mikiedi.dock_width").
@@ -994,7 +998,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-title .mk-name { color: var(--root-color, inherit); font-weight: 600; font-size: 13.5px; }
 .mk-title .mk-version { color: var(--meta-color, #999); font-size: 11px; position: relative; text-decoration: underline dotted; text-decoration-color: var(--meta-color, #999); text-underline-offset: 2px; }
 .mk-title .mk-version:hover { color: var(--root-color, inherit); }
-.mk-dot { position: absolute; top: -3px; right: -6px; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.mk-dot { position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 /* The refresh button's bridge-error dot matches the version update dot (7px);
    it carries no count, unlike the conflicts counter badge (14px). */
 .mk-errdot { position: absolute; top: -2px; right: -4px; width: 7px; height: 7px; border-radius: 50%; display: inline-block; pointer-events: none; }
@@ -2306,7 +2310,9 @@ mikiedi_panel_script_b = table.concat({
 "    [\"lhs\", \"Left sidebar\", ICONS.left],",
 "    [\"rhs\", \"Right sidebar\", ICONS.right],",
 "  ];",
-"  const cur = (data.settings && data.settings.dock) || \"rhs\";",
+"  // The iframe's own data-slot is the DOM truth for the current placement;",
+"  // data.settings.dock is a cached snapshot that can trail a dock switch.",
+"  const cur = (window.frameElement && window.frameElement.dataset.slot) || (data.settings && data.settings.dock) || \"rhs\";",
 "  const curLabel = (items.find((it) => it[0] === cur) || items[1])[1];",
 "  const dockBtn = el(\"mk-dock\");",
 "  dockBtn.title = \"Shown as: \" + curLabel + \". Change placement\";",

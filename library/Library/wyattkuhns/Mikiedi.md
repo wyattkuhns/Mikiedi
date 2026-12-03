@@ -763,7 +763,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.5.8"
+local MIKIEDI_VERSION = "0.5.9"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -991,7 +991,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-icon svg { width: 15px; height: 15px; display: block; }
 .mk-icon.spinning svg { animation: mk-spin 0.9s linear infinite; }
 .mk-icon.spinning { pointer-events: none; opacity: 0.7; }
-@keyframes mk-spin { to { transform: rotate(360deg); } }
+@keyframes mk-spin { to { transform: rotate(-360deg); } }
 
 .mk-top { display: flex; align-items: center; justify-content: space-between; padding: 7px 8px 7px 12px; flex: 0 0 auto; }
 .mk-title { display: flex; align-items: baseline; gap: 6px; cursor: pointer; user-select: none; }
@@ -1004,6 +1004,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
    INSIDE the button, overlapping the 16px icon's top-right corner — outside
    offsets put it in the gap between the refresh and settings buttons. */
 .mk-errdot { position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; display: inline-block; pointer-events: none; }
+.mk-errdot[hidden] { display: none; }
 .mk-top-actions { display: flex; align-items: center; gap: 2px; }
 
 .mk-body { flex: 1 1 auto; overflow: hidden; display: flex; flex-direction: column; padding: 8px 8px 8px; min-height: 0; }

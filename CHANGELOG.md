@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.9 — 2026-12-03
+
+- **Ghost dot on the refresh button fixed.** The err dot's
+  `display: inline-block` rule outranked the browser's built-in
+  `[hidden] { display: none }`, so the badge rendered even after JS marked
+  it hidden (cleared state = default accent blue, empty title — a dot with
+  nothing behind it). Added `.mk-errdot[hidden] { display: none; }`; every
+  other hidden-able element already had this override. A panel left open
+  across a demo-off toggle self-corrects on its next poll.
+- **Spin direction inverted.** The mirrored icon's arrow runs
+  counterclockwise, so `mk-spin` now rotates -360deg to match.
+
 ## 0.5.8 — 2026-12-03
 
 - **Refresh icon mirrored.** With the error dot anchored to the icon's

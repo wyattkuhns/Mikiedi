@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.19 — 2026-12-03
+
+- **Super button honors native last-used semantics.** After closing the
+  panel, the button used to come back as Mikiedi's even when the last thing
+  used on that side was a native sidebar — tapping it always reopened
+  Mikiedi. The arbiter now tracks last use per side: opening/closing a
+  native pane hands the side to SilverBullet's button (tapping reopens the
+  pane, and it STAYS native after the pane closes); opening/closing the
+  panel hands it back to ours. Verified at 390px with real CDP input across
+  the full open/close/handover/reopen matrix; desktop reserves unchanged.
+
 ## 0.5.18 — 2026-12-03
 
 - **Super button survives close.** The stand-down rule handed the side to

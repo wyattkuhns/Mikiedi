@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.5 — 2026-12-03
+
+- **Dynamic "More" on notices.** The More button on single-line-clamped
+  banner notices is no longer driven by a hardcoded character threshold —
+  it now appears whenever the clamped text actually overflows its one-line
+  box (scrollHeight vs clientHeight after render). Any notice that trails
+  off mid-sentence now offers the full text, regardless of length.
+- **Refresh-button error dot resized.** The bridge-error dot on the refresh
+  button now matches the version-update dot (7px). It previously reused the
+  conflicts-counter badge style (14px), which looked oversized since it
+  never carries a count.
+- **Bottom and modal docks removed.** SilverBullet's modal displacement
+  machinery deadlocked across dock switches and reloads (session softlocks
+  unfixable from plugin space). The dock switcher now offers left and right
+  sidebars only, and a persisted bottom/modal dock setting normalizes to
+  the right sidebar.
+
 ## 0.5.0 — 2026-11-29
 
 - **Rebuilt against SilverBullet 3.0.** The panel is now a full sidebar in

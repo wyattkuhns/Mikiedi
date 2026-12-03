@@ -763,7 +763,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.5.15"
+local MIKIEDI_VERSION = "0.5.16"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -2407,13 +2407,18 @@ mikiedi_panel_script_b = table.concat({
 "    rz.title = \"Drag to resize the sidebar\";",
 "    rz.addEventListener(\"pointerdown\", (ev) => {",
 "      ev.preventDefault();",
-"      const startX = ev.clientX;",
+"      // screenX, not clientX: once the drag crosses into the panel iframe,",
+"      // move events are delivered with clientX relative to the IFRAME's own",
+"      // viewport, so a clientX anchor captured in the parent produces garbage",
+"      // deltas (width snapped to a clamp and the drag appeared dead — paid",
+"      // 12/03). screenX is the same OS-space value in both documents.",
+"      const startX = ev.screenX;",
 "      const startW = c.getBoundingClientRect().width;",
 "      const dir = slot === \"lhs\" ? 1 : -1;",
 "      let done = false;",
 "      const move = (e2) => {",
 "        if (done) return;",
-"        const w = Math.round(Math.min(640, Math.max(200, startW + dir * (e2.clientX - startX))));",
+"        const w = Math.round(Math.min(640, Math.max(200, startW + dir * (e2.screenX - startX))));",
 "        c.style.flex = \"0 0 \" + w + \"px\";",
 "      };",
 "      const up = (e2) => {",

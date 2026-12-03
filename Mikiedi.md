@@ -763,7 +763,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.5.16"
+local MIKIEDI_VERSION = "0.5.18"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -2592,12 +2592,24 @@ mikiedi_panel_script_b = table.concat({
 "      \"for(i4=all.length-1;i4>=0;i4--){var fe4=all[i4].querySelector('iframe[data-slot]');if(!fe4)continue;var sl4=fe4.dataset.slot;if(sl4!=='lhs'&&sl4!=='rhs')continue;if(!all[i4].dataset.mkClosed&&all[i4].style.display!=='none'){pvAny=true;if(sl4===ME)pv=all[i4];}}\" +",
 "      \"var own=null,sbp=null,k3;\" +",
 "      \"for(k3=0;k3<kids.length;k3++){if(kids[k3].classList){if(kids[k3].classList.contains('mk-top-spacer'))own=kids[k3];if(kids[k3].classList.contains('panel')&&!sbp)sbp=kids[k3];}}\" +",
+"      \"var mob=mq.matches;\" +",
+"      // Mobile (<=600px): panels and panes FLOAT over the content, so the",
+"      // top bar must reserve nothing. SB still adds its own 'panel' child",
+"      // (the panel's width) when a plug panel is open, which squeezed main",
+"      // to 0 on a phone viewport and pushed the super button off-screen",
+"      // (paid 12/03: his 'bar shifts left when open' + 'super button hidden",
+"      // while open'). Reserve width only on desktop.",
+"      \"if(mob){\" +",
+"        \"if(own&&own.style.display!=='none')own.style.display='none';\" +",
+"        \"if(sbp&&sbp.style.display!=='none'){sbp.dataset.mkPnlHidden='1';sbp.style.display='none';}\" +",
+"      \"}else{\" +",
 "      \"if(pv&&!sbp){var w=Math.round(pv.getBoundingClientRect().width);if(!own){own=document.createElement('div');own.className='mk-top-spacer';}\" +",
 "        \"own.style.flex='0 0 '+w+'px';own.style.display='';\" +",
 "        \"var me2=kids[mi],ok; if(ME==='lhs'){ok=own.nextElementSibling===me2;}else{ok=me2.nextElementSibling===own;} if(!ok){if(ME==='lhs'){t.insertBefore(own,me2);}else{t.insertBefore(own,me2.nextSibling);}}\" +",
 "      \"}else if(own&&own.style.display!=='none'){own.style.display='none';}\" +",
 "      \"if(!pvAny&&sbp&&sbp.style.display!=='none'){sbp.dataset.mkPnlHidden='1';sbp.style.display='none';}\" +",
 "      \"else if(sbp&&sbp.dataset.mkPnlHidden&&pvAny&&sbp.style.display==='none'){sbp.style.display='';delete sbp.dataset.mkPnlHidden;}\" +",
+"      \"}\" +",
 "    \"}\" +",
 "    // A panel present at script start means it was JUST rendered (deliberate",
 "    // open, dock move, or re-show over a covered native pane): the panel",
@@ -2679,7 +2691,12 @@ mikiedi_panel_script_b = table.concat({
 "        // reopen Mikiedi).",
 "        \"if(open&&!stacked){b.style.display='';if(nat)nat.style.display='none';}\" +",
 "        \"else if(open&&stacked){if(nat){nat.style.display='';b.style.display='none';}else{b.style.display='';}}\" +",
-"        \"else{if(nat){nat.style.display='';b.style.display='none';}else{b.style.display='';}}\" +",
+"        \"else{var nv=false,ns2=navEls(slot);for(var q2=0;q2<ns2.length;q2++){if(vis(ns2[q2])){nv=true;break;}}\" +",
+"          // Closed: hand over to the native button ONLY when a native pane",
+"          // is actually visible on this side (its button controls the pane).",
+"          // Otherwise OURS stays — SB's native button cannot reopen Mikiedi",
+"          // (paid 12/03: after closing, the button went dead on mobile).",
+"          \"if(nv&&nat){nat.style.display='';b.style.display='none';}else{b.style.display='';if(nat)nat.style.display='none';}}\" +",
 "        \"b.setAttribute('aria-expanded',open?'true':'false');\" +",
 "        \"b.setAttribute('aria-label',(open?'Close':'Open')+' Mikiedi sidebar');\" +",
 "      \"}\" +",

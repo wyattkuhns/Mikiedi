@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.18 — 2026-12-03
+
+- **Super button survives close.** The stand-down rule handed the side to
+  SilverBullet's native mobile button whenever one existed — but that button
+  cannot reopen Mikiedi, so after closing the panel the top-bar button went
+  dead (pressing it did nothing). It now hands over only when a native pane
+  is actually VISIBLE on that side; closed with no pane means ours stays and
+  reopens the panel. Verified with real CDP input: open → close → reopen,
+  all from the button.
+
+## 0.5.17 — 2026-12-03
+
+- **Mobile: the top bar no longer shifts while the panel is open, and the
+  super button is no longer pushed off-screen.** On ≤600px both native panes
+  and plug panels FLOAT over the content, but SilverBullet still adds its
+  own `#sb-top` `panel` reserve child (the panel's width) whenever a plug
+  panel is open — main collapsed to 0 on a 390px viewport and the 44px
+  super button landed past the right edge, invisible (both reported
+  together as "bar shifts left when open" + "super button hidden while
+  open"). `fixTopBar` now reserves nothing on mobile: SB's panel child is
+  hidden and our `mk-top-spacer` is never added. Desktop reserves are
+  unchanged.
+
 ## 0.5.16 — 2026-12-03
 
 - **Resizer drag died when the pointer crossed into the panel iframe.**

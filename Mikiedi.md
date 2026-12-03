@@ -763,7 +763,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.5.12"
+local MIKIEDI_VERSION = "0.5.13"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -2559,7 +2559,34 @@ mikiedi_panel_script_b = table.concat({
 "        \"top[sl]=null;\" +",
 "      \"}\" +",
 "    \"}\" +",
-"    \"function reconcileAll(){SLOTS.forEach(reconcile);}\" +",
+"    \"function reconcileAll(){SLOTS.forEach(reconcile);fixTopBar();}\" +",
+"    // Top-bar reconcile: #sb-top mirrors the layout columns with pane",
+"    // spacers flanking the main child (lhs spacer before, rhs after) plus a",
+"    // 'panel' child reserving the plug panel's width. When the arbiter",
+"    // claims a pane's slot, SB still considers that pane open — the stale",
+"    // spacer survives and SB never adds the panel's own reserve, so the",
+"    // top bar's columns stop matching the real layout (buttons drift,",
+"    // dead strips appear; reported 12/03 as 'top bar shifted to the",
+"    // left'). Hide the spacers of panes we hid, and reserve the visible",
+"    // panel's width ourselves when SB hasn't.",
+"    \"function fixTopBar(){\" +",
+"      \"var t=document.getElementById('sb-top');if(!t||window.__mkArbGen!==G)return;\" +",
+"      \"var kids=[].slice.call(t.children),mi=-1,i;\" +",
+"      \"for(i=0;i<kids.length;i++){if(kids[i].classList&&kids[i].classList.contains('main')){mi=i;break;}}\" +",
+"      \"if(mi<0)return;\" +",
+"      \"function grp(side){var out=[],s2,e2;if(side==='lhs'){for(s2=0;s2<mi;s2++){e2=kids[s2];if(e2.classList&&e2.classList.contains('sb-nav-spacer'))out.push(e2);}}else{for(s2=kids.length-1;s2>mi;s2--){e2=kids[s2];if(e2.classList&&e2.classList.contains('sb-nav-spacer'))out.push(e2);}}return out;}\" +",
+"      \"function slotHidden(sl){var ns=navEls(sl),i2;for(i2=0;i2<ns.length;i2++){if(ns[i2].dataset.mkHidden==='1')return true;}return false;}\" +",
+"      \"function setSp(list,hide){var k,e3;for(k=0;k<list.length;k++){e3=list[k];if(hide){if(e3.style.display!=='none'){e3.dataset.mkSpHidden='1';e3.style.display='none';}}else if(e3.dataset.mkSpHidden){e3.style.display='';delete e3.dataset.mkSpHidden;}}}\" +",
+"      \"setSp(grp('lhs'),slotHidden('lhs'));setSp(grp('rhs'),slotHidden('rhs'));\" +",
+"      \"var pv=null,all=document.querySelectorAll('.sb-panel'),i4;\" +",
+"      \"for(i4=all.length-1;i4>=0;i4--){if(all[i4].querySelector('iframe[data-slot=\\\"'+ME+'\\\"]')&&!all[i4].dataset.mkClosed&&all[i4].style.display!=='none'){pv=all[i4];break;}}\" +",
+"      \"var own=null,sbp=null,k3;\" +",
+"      \"for(k3=0;k3<kids.length;k3++){if(kids[k3].classList&&kids[k3].classList.contains('mk-top-spacer'))own=kids[k3];if(kids[k3].classList&&kids[k3].classList.contains('panel')&&!sbp)sbp=kids[k3];}\" +",
+"      \"if(pv&&!sbp){var w=Math.round(pv.getBoundingClientRect().width);if(!own){own=document.createElement('div');own.className='mk-top-spacer';}\" +",
+"        \"own.style.flex='0 0 '+w+'px';own.style.display='';\" +",
+"        \"var me2=kids[mi],ok; if(ME==='lhs'){ok=own.nextElementSibling===me2;}else{ok=me2.nextElementSibling===own;} if(!ok){if(ME==='lhs'){t.insertBefore(own,me2);}else{t.insertBefore(own,me2.nextSibling);}}\" +",
+"      \"}else if(own&&own.style.display!=='none'){own.style.display='none';}\" +",
+"    \"}\" +",
 "    // A panel present at script start means it was JUST rendered (deliberate",
 "    // open, dock move, or re-show over a covered native pane): the panel",
 "    // wins its slot. Clear any closed markers the reused container carries.",
@@ -2644,6 +2671,7 @@ mikiedi_panel_script_b = table.concat({
 "        \"b.setAttribute('aria-label',(open?'Close':'Open')+' Mikiedi sidebar');\" +",
 "      \"}\" +",
 "      \"try{syscall('config.get','mikiedi.dock').then(function(d){dedupe(String(d||'rhs'));}).catch(function(){});}catch(e){}\" +",
+"      \"fixTopBar();\" +",
 "      \"announce(slot);\" +",
 "    \"}\" +",
 "    \"if(mq.addEventListener)mq.addEventListener('change',function(){if(window.__mkArbGen!==G)return;ensure();});\" +",

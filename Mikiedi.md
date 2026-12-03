@@ -763,7 +763,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.5.14"
+local MIKIEDI_VERSION = "0.5.15"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -2556,6 +2556,7 @@ mikiedi_panel_script_b = table.concat({
 "        \"if(stk[sl]){stk[sl]=false;luaCmd('Mikiedi: Panel unstacked');}\" +",
 "        \"if(pan){if(pan.dataset.mkClosed){setDisp(pan,false);}else{setDisp(pan,true);delete pan.dataset.mkStacked;}}\" +",
 "        \"navs.forEach(function(n){setDisp(n,true);delete n.dataset.mkHidden;});\" +",
+"        \"if(pan&&pan.dataset.mkHidePanel){delete pan.dataset.mkHidePanel;try{syscall('editor.hidePanel',sl);}catch(e){}}\" +",
 "        \"top[sl]=null;\" +",
 "      \"}\" +",
 "    \"}\" +",
@@ -2707,6 +2708,14 @@ mikiedi_panel_script_b = table.concat({
 "      if (c) { c.style.display = 'none'; c.dataset.mkClosed = '1'; }",
 "      const navs = slot ? parent.document.querySelectorAll('.sb-nav-root-' + slot) : null;",
 "      if (navs) navs.forEach(function(n){ if (n.dataset.mkHidden) { n.style.display = ''; delete n.dataset.mkHidden; } });",
+"      // If no navigator pane shares this slot, ask the arbiter to fully",
+"      // clear SB's panel state (editor.hidePanel). Leaving the config in",
+"      // place keeps SB's top-bar panel reserve alive across reloads, which",
+"      // shifted the bar on the FIRST pane open of a session (no arbiter is",
+"      // alive before the first panel render to correct it).",
+"      if (slot && !parent.document.querySelector('.sb-nav-root-' + slot)) {",
+"        c.dataset.mkHidePanel = '1';",
+"      }",
 "    }",
 "  } catch (e) {}",
 "  call(\"editor.invokeCommand\", \"Mikiedi: Panel closed\");",

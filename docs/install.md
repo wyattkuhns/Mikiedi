@@ -42,11 +42,11 @@ Defaults: `conceptsDir` = `<workspace>/memory/concepts`, `cliPath` = `assistant`
 
 ## 2. SilverBullet library
 
-Copy `library/Library/wyattkuhns/Mikiedi.md` from the repo into the space at the same path (or install it via SilverBullet's Library mechanism from the repo URL). The `name` frontmatter key must match the page's full path — if you place it under a different owner directory, update that key.
+Copy `Mikiedi.md` from the repo root into the space at `Library/wyattkuhns/Mikiedi` (or install it via SilverBullet's Library mechanism from the repo URL). The `name` frontmatter key must match the page's full path — if you place it under a different owner directory, update that key.
 
 Then run **System: Reload** (Ctrl-Alt-r) so the Space Lua definitions load, and configure the bridge:
 
-**Workbench → Configuration → Mikiedi** — fill Bridge URL and Bridge token, then **Save and apply**. Values are saved to `Library/Config` and survive reloads. The Configuration tab is the standard settings surface in SilverBullet going forward, and the only one Mikiedi reads — there is no settings-page fallback. Whoever can edit the space can read the token (it is the editor's own credential); that is the intended trust boundary.
+Open the Mikiedi panel (**Mikiedi: Show panel**, or the M top-bar button) and go to its **Settings** screen (gear icon) — fill Bridge URL and Bridge token, then save. Values are saved to `Library/Config` via `config.persist` and survive reloads. The panel's Settings screen is the only place Mikiedi reads settings from; there is no Workbench-Configuration category and no settings-page fallback. Whoever can edit the space can read the token (it is the editor's own credential); that is the intended trust boundary.
 
 ## 3. First contact: adopt
 

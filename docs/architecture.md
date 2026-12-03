@@ -42,6 +42,10 @@ The bridge therefore has three jobs: **validate** what SilverBullet wants to pub
 - **Refresh uses the documented CLI command** (`assistant memory v3 rebuild-index`) as a subprocess rather than undocumented daemon internals. If it cannot run, publication stays valid and `pendingRefresh` is reported honestly in every status response.
 - **Why not Cadet's native `memory ingest` for publication?** Verified from the runtime: ingest holds the consolidation lock and validates, but exposes no compare-and-swap field and no delete/rename semantics. The bridge needs CAS + delete to honor its conflict model, so it performs guarded out-of-band writes — a scenario Cadet's own `rebuild-index` command explicitly exists to support ("after editing concept pages out-of-band") — and lets Cadet's validator remain the final authority on schema rules.
 
+## The SilverBullet panel layer (v0.5+)
+
+Beyond the commands, the library ships a side panel: operation log, version history with git-style diffs, undo/redo, conflict resolution, and the Settings screen (the only settings surface since v0.5). Because SilverBullet has its own sidebars and Workbench panes, the panel includes an **arbitration layer** — an injected script that mediates which view owns a sidebar slot (last-opened-wins), restores native panes when the panel closes, and keeps `#sb-top`'s spacer layout matching the real columns. It is written against SB 3.0's actual DOM behavior (persistent class-toggled `.sb-nav-root` panes, `#sb-top` spacer mirroring) and every mitigation degrades to native SB behavior if those internals change; failures so far have been visual, never data loss. **Re-verify the arbitration layer after any SilverBullet upgrade** (see [compatibility.md](compatibility.md)). Panel slots are left/right sidebars only — bottom and modal docks were removed in v0.5.5.
+
 ## Trust model
 
 - Anyone who can edit pages in the SilverBullet space can publish into memory — the editor is inside the trust boundary by definition. The bridge's value is not restricting trusted users; it is making their mistakes *visible, preserved, and reversible* instead of silently destructive.

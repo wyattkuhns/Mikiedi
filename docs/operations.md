@@ -28,7 +28,7 @@ Every bridge operation is observable. State lives in `<workspace>/plugins/mikied
 
 Every successful publish, resolve, undo, and redo records the new page state in the version store; deletes record tombstones. The first bridge write of a page also seeds its pre-bridge content, so history reaches back before the bridge. Identical republishes record nothing. Two undo/redo stacks per page (git semantics: any new edit clears redo) let `Mikiedi: Undo current page` / `Redo current page` step the Cadet copy back and forward through recent states — including restoring a deleted page. Restores are themselves recorded, journaled, and CAS-guarded.
 
-Retention is configured in SilverBullet (Workbench → Configuration → Mikiedi) and sent with each op:
+Retention is configured on the Mikiedi panel's **Settings** screen and sent with each op:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -60,7 +60,9 @@ Units: seconds, minutes, hours, days, years (365.25-day years). `Mikiedi: Apply 
 - Slugs can be excluded with the **Pull exclusions** setting (comma-separated exact slugs or prefixes).
 - A prefix-mapped mode (pages landing under a configurable namespace, e.g. `Memory/…`, for SilverBullet instances used for other things too) is a **planned** option — not implemented in v0.2; real slugs are the current contract.
 
-## Settings (Workbench → Configuration → Mikiedi)
+## Settings (panel → gear icon → Settings)
+
+All Mikiedi settings live on the panel's Settings screen and persist to `Library/Config` via `config.persist`. As of v0.5 the Workbench Configuration tab lists no Mikiedi category.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

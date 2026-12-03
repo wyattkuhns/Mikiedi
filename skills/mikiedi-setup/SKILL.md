@@ -51,17 +51,19 @@ the repo README and `docs/architecture.md`.
    directory and set `cliPath` to `/bin/false` so nothing touches live memory.
 
 5. **Install the SilverBullet library.** Copy
-   `library/Library/wyattkuhns/Mikiedi.md` from the repo into the space at the
-   same path (or install via the Library mechanism), then run **System: Reload**
-   (Ctrl-Alt-r) in SilverBullet.
+   `Mikiedi.md` from the repo root into the space at
+   `Library/wyattkuhns/Mikiedi` (or install via the Library mechanism), then
+   run **System: Reload** (Ctrl-Alt-r) in SilverBullet.
 
-6. **Configure the library.** In SilverBullet, open **Workbench → Configuration →
-   Mikiedi**, fill in Bridge URL (the full public bridge URL, e.g.
+6. **Configure the library.** In SilverBullet, open the Mikiedi panel
+   (**Mikiedi: Show panel**, or the M top-bar button) and go to its
+   **Settings** screen (gear icon). Fill in Bridge URL (the full public
+   bridge URL, e.g.
    `https://your-assistant.example.com/webhooks/plugins/mikiedi/bridge`) and
-   Bridge token (the same value stored in step 2), then click **Save and
-   apply** — field edits do not commit until that button is pressed. The
-   Configuration tab is the standard settings surface in SilverBullet going
-   forward and the only one Mikiedi reads; there is no settings-page fallback.
+   Bridge token (the same value stored in step 2), then save — settings
+   persist to `Library/Config` via `config.persist`. The panel's Settings
+   screen is the only settings surface Mikiedi reads; the Workbench
+   Configuration tab lists no Mikiedi category (as of v0.5).
 
 7. **Verify on a disposable page.**
    - In SilverBullet, create a page named like `mikiedi-test-page` with a

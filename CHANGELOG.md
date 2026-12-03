@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.5.16 — 2026-12-03
+
+- **Resizer drag died when the pointer crossed into the panel iframe.**
+  `clientX` is relative to the TARGET document's viewport, so once a drag
+  crossed the iframe boundary, move events carried iframe-space coordinates
+  against a parent-space anchor — the width slammed into the 200/640 clamp
+  and the drag went dead with a 1px stutter. The drag is now anchored on
+  `screenX`, the same OS-space value in both documents. (Repro must use real
+  input: synthetic `PointerEvent`s dispatched at a document never cross the
+  iframe boundary, which is why every synthetic test passed.)
+
+## 0.5.15 — 2026-12-03
+
+- **Zombie panel config cleared on close.** The arbiter only injects when a
+  panel iframe boots, so before the first panel render of a session nothing
+  corrected SilverBullet's stale top-bar shapes: a non-destructive close
+  left the panel config in place, SilverBullet kept its top-bar reserve
+  across reloads, and the FIRST workbench click of a session shifted the
+  bar. Closing a panel with no navigator pane sharing its slot now asks the
+  arbiter to fully clear the panel state (`editor.hidePanel` from the parent
+  context — safe because the marker only exists when no pane can be
+  destroyed by the call).
+
+## 0.5.14 — 2026-12-03
+
+- **`fixTopBar` is fully state-derived, and v0.5.13 shipped a fatal splice
+  bug.** v0.5.13's Lua-spliced arbiter string carried one extra close brace
+  that killed the ENTIRE arbitration script at runtime — the inner script is
+  built by string concatenation and only JS-parses when the browser
+  executes it, so the panel script's compile check passed while the arbiter
+  silently died (that was the real cause of the opposite-direction top-bar
+  shift). `fixTopBar` now derives everything from live state: hide pane
+  spacers by real pane visibility, hide SilverBullet's stale top-bar
+  `panel` reserve when no panel is actually open, and reserve the visible
+  panel's width when SilverBullet hasn't. Repo now ships
+  `bin/mk_syntax_check.mjs`, which validates both the assembled panel
+  script AND the arbiter's runtime text.
+
+## 0.5.13 — 2026-12-03
+
+- **Top-bar reconcile.** When the arbiter claims a pane's slot, SilverBullet
+  keeps the pane's `sb-nav-spacer` and never adds the panel's own top-bar
+  reserve, so `#sb-top`'s columns stop matching the real layout and buttons
+  drift (reported as the top bar shifting left). `fixTopBar()` hides the
+  spacers of panes the panel hid and reserves the visible panel's width
+  when SilverBullet hasn't.
+
+## 0.5.12 — 2026-12-03
+
+- **Panel take-back after an arbiter yield rebuilt nothing.** A re-render
+  whose HTML matches the mounted panel is a no-op in the SilverBullet
+  client: after the arbiter yielded to a native pane, reopening the panel
+  re-rendered byte-identical HTML, the iframe never rebuilt, and the panel
+  stayed invisible until a full page reload. The per-render nonce comment
+  is now UNCONDITIONAL (it was demo-mode-only), so every re-render rebuilds
+  the iframe.
+
+## 0.5.11 — 2026-12-03
+
+- **N-pane arbitration.** The arbiter treated the first `.sb-nav-root-<side>`
+  it found as *the* navigator pane. SilverBullet keeps one pane per side
+  today, but the model must not assume it: the arbiter now enumerates every
+  pane in a slot and treats them as one native stack — claiming the slot
+  hides all of them (each marked), yielding and close-restore show all of
+  them, and the external-close rule hands the slot back to the panel only
+  when every pane is hidden. Verified live, including a synthetic
+  two-panes-per-slot exercise.
+
 ## 0.5.10 — 2026-12-03
 
 - **Native panes re-appear while Mikiedi holds the slot.** Opening the

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.20 — 2026-12-03
+
+- **Mobile: opening a native sidebar over the panel now CLOSES the panel
+  (exclusive sidebars), instead of tucking it underneath.** The desktop
+  stack semantics (hide the panel, reveal it when the pane closes) read as
+  "Mikiedi always re-opens" on a phone: every native pane close revealed
+  the panel again and handed the super button back. On ≤600px the yield now
+  marks the panel closed (mkClosed), the pane takes the slot, and the
+  native button stays after the pane closes. Desktop stacked behavior is
+  unchanged (tuck + reveal still applies there).
+- **The closed-state button follows native last use even when SilverBullet
+  unmounts its own dock button.** The arbiter now stashes the native dock
+  button's click handler while it exists; in the closed state with a native
+  pane used last, our button replays that handler instead of reopening
+  Mikiedi.
+- **The close-transition no longer stomps last-used while a native pane
+  shares the slot** (the wasOpen stamp is skipped when a pane is visible),
+  so yielding to a native pane keeps the side native.
+- **Mobile: panes hidden by an M-button claim stay hidden when the panel
+  closes** — SilverBullet's displacement restore no longer flashes the pane
+  back after closing Mikiedi.
+
+Verified at 390px with real CDP input (panel open → workbench over it →
+native button owns → tap closes pane → panel stays closed → tap reopens
+pane; M reclaims; desktop claim/stack/reveal and the [main][spacer] shape
+unchanged). Plugin Lua compiles clean (luac) and loads with zero client
+errors.
+
 ## 0.5.19 — 2026-12-03
 
 - **Super button honors native last-used semantics.** After closing the

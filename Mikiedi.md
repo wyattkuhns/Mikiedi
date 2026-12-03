@@ -763,7 +763,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.5.19"
+local MIKIEDI_VERSION = "0.5.20"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -2536,7 +2536,7 @@ mikiedi_panel_script_b = table.concat({
 "    \"var top={lhs:null,rhs:null};\" +",
 "    \"var covered={lhs:false,rhs:false};\" +",
 "    \"var stk={lhs:false,rhs:false};\" +",
-"    \"var lastUsed={lhs:null,rhs:null},wasOpen={lhs:false,rhs:false};\" +",
+"    \"var lastUsed={lhs:null,rhs:null},wasOpen={lhs:false,rhs:false},mkNavClick={lhs:null,rhs:null};\" +",
 "    \"function luaCmd(n,a){try{syscall('editor.invokeCommand',n,a);}catch(e){}}\" +",
 "    \"function reconcile(sl){\" +",
 "      // N-pane safe: SB keeps ONE .sb-nav-root per side today, but the",
@@ -2545,7 +2545,12 @@ mikiedi_panel_script_b = table.concat({
 "      \"var anyVis=navs.some(vis);\" +",
 "      \"var both=!!(navs.length&&pan&&!pan.dataset.mkClosed);\" +",
 "      \"if(both){\" +",
-"        \"if(top[sl]==='mk'){\" +",
+"          // Mobile (<=600px): sidebars are EXCLUSIVE - a native pane's",
+"          // appearance CLOSES the panel (native semantics). Tucking it",
+"          // underneath (desktop stack) made every pane close re-reveal",
+"          // Mikiedi - read as 'Mikiedi always re-opens' (paid 12/03).",
+"          \"if(mq.matches&&anyVis){top[sl]='nav';lastUsed[sl]='nav';setDisp(pan,false);pan.dataset.mkClosed='1';navs.forEach(function(n){setDisp(n,true);delete n.dataset.mkHidden;});}\" +",
+          "\"else if(top[sl]==='mk'){\" +",
 "          // A pane is visible but NOT hidden by us: it re-showed itself, so",
 "          // the native panes take the top (last-opened-wins). All panes in",
 "          // the slot are shown — they are one native stack.",
@@ -2561,7 +2566,9 @@ mikiedi_panel_script_b = table.concat({
 "        \"if(covered[sl]){covered[sl]=false;luaCmd('Mikiedi: Panel uncovered',[sl]);}\" +",
 "        \"if(stk[sl]){stk[sl]=false;luaCmd('Mikiedi: Panel unstacked');}\" +",
 "        \"if(pan){if(pan.dataset.mkClosed){setDisp(pan,false);}else{setDisp(pan,true);delete pan.dataset.mkStacked;}}\" +",
-"        \"navs.forEach(function(n){setDisp(n,true);delete n.dataset.mkHidden;});\" +",
+"        // Mobile: panes WE hid during the claim stay hidden when the panel",
+"        // closes (native exclusivity - closing reveals nothing).",
+"        \"navs.forEach(function(n){if(mq.matches&&n.dataset.mkHidden){return;}setDisp(n,true);delete n.dataset.mkHidden;});\" +",
 "        \"if(pan&&pan.dataset.mkHidePanel){delete pan.dataset.mkHidePanel;try{syscall('editor.hidePanel',sl);}catch(e){}}\" +",
 "        \"top[sl]=null;\" +",
 "      \"}\" +",
@@ -2626,7 +2633,7 @@ mikiedi_panel_script_b = table.concat({
 "          \"else if(top[sl2]==='nav'&&!t2.dataset.mkHidden&&m.attributeName==='style'&&t2.style.display==='none'){\" +",
 "            \"var allP=navEls(sl2),anyOpen=false;\" +",
 "            \"for(var q=0;q<allP.length;q++){if(allP[q].style.display!=='none'){anyOpen=true;break;}}\" +",
-"            \"if(!anyOpen){top[sl2]='mk';lastUsed[sl2]='mk';}\" +",
+"            \"if(!anyOpen){top[sl2]='mk';if(!mq.matches)lastUsed[sl2]='mk';}\" +",
 "          \"}\" +",
 "        \"}\" +",
 "        \"for(var j=0;j<m.addedNodes.length;j++){var n=m.addedNodes[j];if(n.nodeType!==1||!n.matches)continue;\" +",
@@ -2675,7 +2682,7 @@ mikiedi_panel_script_b = table.concat({
 "        \"b.dataset.mkSlot=slot;\" +",
 "        \"b.className='sb-mobile-dock-button sb-mobile-dock-'+(slot==='lhs'?'left':'right');\" +",
 "        \"b.innerHTML='<svg viewBox=\\\"0 0 24 24\\\" width=\\\"20\\\" height=\\\"20\\\" fill=\\\"none\\\" stroke=\\\"currentColor\\\" stroke-width=\\\"2\\\" stroke-linecap=\\\"round\\\" stroke-linejoin=\\\"round\\\"><rect x=\\\"3\\\" y=\\\"3\\\" width=\\\"18\\\" height=\\\"18\\\" rx=\\\"2\\\"/><path d=\\\"M9 3v18\\\"/></svg>';\" +",
-"        \"b.addEventListener('click',function(){var f=panelFe();var s=(f&&f.dataset.slot)||((b&&b.dataset.mkSlot)||'rhs');try{syscall('editor.invokeCommand','Mikiedi: Show panel',[s,(feOpen()?'close':'open')]);}catch(e){}});\" +",
+"        \"b.addEventListener('click',function(){var f=panelFe();var s=(f&&f.dataset.slot)||((b&&b.dataset.mkSlot)||'rhs');if(!feOpen()&&lastUsed[s]==='nav'&&mkNavClick[s]){try{mkNavClick[s]();}catch(e){}return;}try{syscall('editor.invokeCommand','Mikiedi: Show panel',[s,(feOpen()?'close':'open')]);}catch(e){}});\" +",
 "        \"var topEl=document.getElementById('sb-top');if(!topEl){b=null;return;}\" +",
 "      \"}\" +",
 "      \"if(b){\" +",
@@ -2684,6 +2691,7 @@ mikiedi_panel_script_b = table.concat({
 "        \"place(b,slot);\" +",
 "        \"var sideCls=slot==='lhs'?'left':'right';\" +",
 "        \"var nat=document.querySelector('.sb-mobile-dock-button:not(#mk-mobile-dock).sb-mobile-dock-'+sideCls);\" +",
+"        \"if(nat){try{mkNavClick[slot]=nat.l['clickfalse'];}catch(e){}}\" +",
 "        \"var open=feOpen();\" +",
 "        \"var stacked=(top[slot]==='nav');\" +",
 "        // The visible button always controls the top pane of this side:",
@@ -2705,7 +2713,7 @@ mikiedi_panel_script_b = table.concat({
 "      \"}\" +",
 "      \"try{syscall('config.get','mikiedi.dock').then(function(d){dedupe(String(d||'rhs'));}).catch(function(){});}catch(e){}\" +",
 "      \"fixTopBar();\" +",
-"      \"var o2=feOpen();if(!o2&&wasOpen[slot]){lastUsed[slot]='mk';}wasOpen[slot]=o2;\" +",
+"      \"var o2=feOpen();if(!o2&&wasOpen[slot]&&!navEls(slot).some(vis)){lastUsed[slot]='mk';}wasOpen[slot]=o2;\" +",
 "      \"announce(slot);\" +",
 "    \"}\" +",
 "    \"if(mq.addEventListener)mq.addEventListener('change',function(){if(window.__mkArbGen!==G)return;ensure();});\" +",

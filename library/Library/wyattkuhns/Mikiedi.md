@@ -763,7 +763,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.5.6"
+local MIKIEDI_VERSION = "0.5.7"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -998,10 +998,12 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-title .mk-name { color: var(--root-color, inherit); font-weight: 600; font-size: 13.5px; }
 .mk-title .mk-version { color: var(--meta-color, #999); font-size: 11px; position: relative; text-decoration: underline dotted; text-decoration-color: var(--meta-color, #999); text-underline-offset: 2px; }
 .mk-title .mk-version:hover { color: var(--root-color, inherit); }
-.mk-dot { position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.mk-dot { position: absolute; top: -3px; right: -6px; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 /* The refresh button's bridge-error dot matches the version update dot (7px);
-   it carries no count, unlike the conflicts counter badge (14px). */
-.mk-errdot { position: absolute; top: -2px; right: -4px; width: 7px; height: 7px; border-radius: 50%; display: inline-block; pointer-events: none; }
+   it carries no count, unlike the conflicts counter badge (14px). Anchored
+   INSIDE the button, overlapping the 16px icon's top-right corner — outside
+   offsets put it in the gap between the refresh and settings buttons. */
+.mk-errdot { position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; display: inline-block; pointer-events: none; }
 .mk-top-actions { display: flex; align-items: center; gap: 2px; }
 
 .mk-body { flex: 1 1 auto; overflow: hidden; display: flex; flex-direction: column; padding: 8px 8px 8px; min-height: 0; }

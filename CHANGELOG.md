@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.7 — 2026-12-03
+
+- **Refresh-button error dot anchored to the icon.** The dot sat at
+  top -2px / right -4px of the 24px button, which put it in the gap between
+  the refresh and settings buttons. The 16px icon is inset 4px inside the
+  button, so the dot now anchors INSIDE the button (top 2px, right 2px),
+  overlapping the icon's own top-right corner — placement holds at any
+  scale because it tracks the icon, not the surrounding chrome.
+- **Version-update dot reverted.** The v0.5.6 tuck was meant for the
+  refresh button only; the version badge's original placement (top -3px,
+  right -6px) was already correct and is restored.
+
 ## 0.5.6 — 2026-12-03
 
 - **Version-update dot tucked in.** The dot on the version badge floated

@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.5.21 — 2026-12-03
+
+- **Closing sidebars through their own close buttons (X) misrouted the next
+  super-button tap to Mikiedi.** Four stacked causes, all fixed:
+  1. `panelFe()` grabbed the first `.sb-panel` iframe in document order,
+     including stale `mkClosed` zombie containers from the wrong side — the
+     button then keyed its last-used check against a slot the user never
+     touched. It now prefers the open panel and only falls back to zombies.
+  2. ensure() derives its slot from the last-active side when no panel is
+     open, instead of a zombie's slot.
+  3. **The big one: every panel re-render re-injected the arbiter with FRESH
+     state while the DOM button kept the previous generation's click
+     closure.** After the second Mikiedi open in a session, the button read
+     a dead state machine (its `lastUsed` frozen stale), so taps misrouted.
+     Per-side arbiter state (`lastUsed`, `top`, the native handler/element
+     stashes) now lives on `window` (`__mkLastUsed`, `__mkTop`,
+     `__mkNavClick`, `__mkNavEl`) and is adopted by each new generation.
+  4. The pane-added observer stamped `nav` even for hidden pane containers
+     (SB re-materializes hidden `.sb-nav-root-*` elements when a panel
+     boots); it now only stamps actually-visible panes.
+- The native-reopen stash now covers BOTH sides every ensure tick (element
+  `.click()` preferred, Preact handler fallback), so a native-last-used side
+  can always be reopened — and a nav-last-used tap NEVER falls through to
+  Mikiedi.
+- Claim paths only mark panes `mkHidden` if they were actually visible, so
+  closing Mikiedi no longer "restores" panes that were closed before the
+  claim (which also tripped a spurious `nav` stamp).
+- ensure() stamps `mk` while the panel is open and on top, covering M-button
+  opens that reveal the existing zombie container (no addedNode = the
+  panel-added observer never fired).
+- Verified at 390px with real touch input, full matrix: workbench-first,
+  panel-first, X-close paths, M-reveal of zombies, close-Mikiedi-then-tap.
+  Zero console errors.
+
 ## 0.5.20 — 2026-12-03
 
 - **Mobile: opening a native sidebar over the panel now CLOSES the panel

@@ -763,7 +763,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.5.9"
+local MIKIEDI_VERSION = "0.5.10"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -2536,7 +2536,7 @@ mikiedi_panel_script_b = table.concat({
 "        \"if(top[sl]==='mk'){\" +",
 "          // Nav visible but NOT hidden by us: it re-showed itself, so the",
 "          // native pane takes the top (last-opened-wins).",
-"          \"if(vis(nav)&&!nav.dataset.mkHidden){top[sl]='nav';setDisp(pan,false);pan.dataset.mkStacked='1';setDisp(nav,true);delete nav.dataset.mkHidden;}\" +",
+"          \"if(vis(nav)){top[sl]='nav';setDisp(pan,false);pan.dataset.mkStacked='1';setDisp(nav,true);delete nav.dataset.mkHidden;}\" +",
 "          \"else{setDisp(nav,false);nav.dataset.mkHidden='1';setDisp(pan,true);delete pan.dataset.mkStacked;}\" +",
 "        \"}else{\" +",
 "          \"top[sl]='nav';setDisp(pan,false);pan.dataset.mkStacked='1';setDisp(nav,true);delete nav.dataset.mkHidden;\" +",
@@ -2559,7 +2559,12 @@ mikiedi_panel_script_b = table.concat({
 "    \"SLOTS.forEach(function(sl){var p=panelEl(sl);if(p&&sl===ME){top[sl]='mk';delete p.dataset.mkStacked;delete p.dataset.mkClosed;setDisp(p,true);var n=navEl(sl);if(n){setDisp(n,false);n.dataset.mkHidden='1';}}});\" +",
 "    \"var mo=new MutationObserver(function(muts){\" +",
 "      \"if(window.__mkArbGen!==G)return;\" +",
-"      \"for(var i=0;i<muts.length;i++){var m=muts[i];\" +",
+"      \"for(var i=0;i<muts.length;i++){var m=muts[i];var t2=m.target;\" +",
+"        \"if(t2&&t2.nodeType===1&&t2.matches&&t2.matches('.sb-nav-root-lhs,.sb-nav-root-rhs')){\" +",
+"          \"var sl2=t2.classList.contains('sb-nav-root-lhs')?'lhs':'rhs';\" +",
+"          \"if(t2.dataset.mkHidden==='1'&&((m.attributeName==='class')||(m.attributeName==='style'&&t2.style.display!=='none')||(m.attributeName==='hidden'&&!t2.hidden))){top[sl2]='nav';}\" +",
+"          \"else if(top[sl2]==='nav'&&!t2.dataset.mkHidden&&m.attributeName==='style'&&t2.style.display==='none'){top[sl2]='mk';}\" +",
+"        \"}\" +",
 "        \"for(var j=0;j<m.addedNodes.length;j++){var n=m.addedNodes[j];if(n.nodeType!==1||!n.matches)continue;\" +",
 "          \"if(n.matches('.sb-nav-root-lhs,.sb-nav-root-rhs')){var sl=n.classList.contains('sb-nav-root-lhs')?'lhs':'rhs';top[sl]='nav';}\" +",
 "          \"else if(n.matches('.sb-panel')){var fe=n.querySelector('iframe[data-slot=\\\"lhs\\\"],iframe[data-slot=\\\"rhs\\\"]');if(fe)top[fe.dataset.slot]='mk';}\" +",
@@ -2568,9 +2573,15 @@ mikiedi_panel_script_b = table.concat({
 "      \"}\" +",
 "      \"reconcileAll();ensure();\" +",
 "    \"});\" +",
-"    // Attribute mutations too: the native pane can be re-shown by the client",
-"    // without a node add (element reuse), and our own display writes settle",
-"    // idempotently.",
+"    // Attribute mutations matter as much as node adds: SB re-shows a navigator",
+"    // pane by CLASS-TOGGLING the persistent .sb-nav-root-* element (no node",
+"    // add at all). Our own writes settle idempotently: when we hide a pane we",
+"    // always leave style.display='none' + mkHidden, so a class flip on a",
+"    // marked pane (or a visible-but-marked pane) is the CLIENT re-showing it",
+"    // and the slot goes back to the native pane. Mirror case: while the",
+"    // native pane is on top our writes set style.display='', so an external",
+"    // write of 'none' means the client closed the pane and the panel",
+"    // underneath is revealed.",
 "    \"mo.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','hidden','class']});\" +",
 "    \"function place(b,slot){var t=document.getElementById('sb-top');if(!t)return;\" +",
 "      \"if(slot==='lhs'){if(b.parentElement!==t||b.previousElementSibling!==null){t.insertBefore(b,t.firstChild);}}\" +",

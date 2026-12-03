@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.10 — 2026-12-03
+
+- **Native panes re-appear while Mikiedi holds the slot.** Opening the
+  Workbench / search / navigator from the top bar made the layout reserve
+  space but the pane never appeared unless Mikiedi was closed first. Root
+  cause: SilverBullet re-shows a navigator pane by CLASS-TOGGLING the
+  persistent `.sb-nav-root-*` element (an open native view adds
+  `sb-nav-root-native`) — no node is added — while the arbitration script
+  had pinned it with an inline `display:none` (which outranks any
+  class-based show) and only watched for ADDED nodes. The observer now
+  inspects attribute changes on a pane it hid: any external re-show hands
+  the slot back (last-opened-wins, as designed). The mirror case is also
+  handled: while the native pane is on top, an external write of
+  `display:none` (our own writes in that state set `''`) reveals the panel
+  underneath.
+- Verified live: panel open -> Workbench opens over it -> pane close
+  restores the panel; repeated toggles clean; panel re-show takes the top
+  back; panel on the opposite side coexists untouched; closed panels stay
+  closed; dock switch unaffected.
+
 ## 0.5.9 — 2026-12-03
 
 - **Ghost dot on the refresh button fixed.** The err dot's

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.8 — 2026-12-03
+
+- **Refresh icon mirrored.** With the error dot anchored to the icon's
+  top-right corner, it covered the icon's arrowhead (which pointed there)
+  and read as a plain circle. The icon is now mirrored horizontally — the
+  arrowhead moves to the top-left corner, leaving the badge corner clear.
+
 ## 0.5.7 — 2026-12-03
 
 - **Refresh-button error dot anchored to the icon.** The dot sat at

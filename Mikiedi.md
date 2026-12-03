@@ -763,7 +763,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.5.11"
+local MIKIEDI_VERSION = "0.5.12"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -1220,13 +1220,15 @@ html, body { margin: 0; padding: 0; height: 100%; }
 <script id="mk-data" type="application/json">]] .. data .. [[</script>
 ]]
 
-    -- Demo mode: a per-render nonce comment makes every re-render's HTML
-    -- unique, so the client always rebuilds the panel iframe and the demo
-    -- notices re-queue (dismissed ones "un-dismiss") on every sidebar open.
-    if mikiedi.demo_on() then
-      mikiedi._render_n = (mikiedi._render_n or 0) + 1
-      html = html .. "<!-- mikiedi demo render " .. tostring(os.time()) .. "-" .. mikiedi._render_n .. " -->"
-    end
+    -- Per-render nonce comment makes EVERY re-render's HTML unique. Without
+    -- it a re-render whose HTML matches the mounted panel (demo off + same
+    -- payload) is a no-op in the SB client: the iframe never rebuilds, so a
+    -- take-back after the arbiter yielded (panel hidden by our style write,
+    -- SB still showing the old config) left the panel invisible until a page
+    -- reload (v0.5.11 wedge). Demo mode also relies on this to re-queue
+    -- dismissed notices on every sidebar open.
+    mikiedi._render_n = (mikiedi._render_n or 0) + 1
+    html = html .. "<!-- mikiedi render " .. tostring(os.time()) .. "-" .. mikiedi._render_n .. " -->"
     -- Closing render: the panel script sees this marker on boot, hides only
     -- its own container (never editor.hidePanel — on SB 3.0 it destroys the
     -- native pane sharing the slot), restores the native pane we hid, and

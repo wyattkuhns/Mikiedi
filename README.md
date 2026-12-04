@@ -7,7 +7,7 @@ In addition to the concept corpus, the assistant's workspace-root state files �
 It is built entirely from each platform's supported extension surfaces:
 
 - **Cadet side: a plugin in TypeScript** — one public ingress route (bearer-verified by the Cadet gateway), backed by an operation engine that enforces the [conflict model](docs/conflict-model.md): full-byte SHA-256 CAS against the canonical store, per-page pre-image snapshots, an append-only journal, atomic writes, and explicit-only conflict resolution.
-- **SilverBullet side: a standard Library in Space Lua** — commands for publish, refresh, status, and adoption, plus a side panel (operation log, version history with git-style diffs, undo/redo, conflicts, settings) that arbitrates cleanly with SilverBullet's own sidebars.
+- **SilverBullet side: a standard Library in Space Lua** — commands for publish, refresh, status, and adoption, plus a side panel (Draft tab for pending changes: filter, diff review, batch publish/revert; History with the operation log and version diffs; conflicts; settings) that arbitrates cleanly with SilverBullet's own sidebars.
 
 Nothing is mounted live, nothing is auto-merged, and no writes happen without a journal entry and a snapshot of what they replaced.
 

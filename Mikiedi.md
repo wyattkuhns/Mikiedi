@@ -19,7 +19,7 @@ Commands (command palette):
 | `Mikiedi: Refresh from Cadet` | Pull the canonical version of this page, with conflict safety |
 | `Mikiedi: Delete page from Cadet` | CAS-guarded deletion of this page from Cadet memory, with confirmations |
 | `Mikiedi: Resolve conflict` | Keep Cadet's version or publish this space's version for a recorded conflict |
-| `Mikiedi: Show panel` | The sidebar panel: Logs + Conflicts tabs, version history with diffs, undo/redo, Settings / Help / Changelog screens, dock switcher (left / right sidebar), live sync indicator — also a top-bar button (M) that toggles the panel open and closed |
+| `Mikiedi: Show panel` | The sidebar panel: Draft + History + Conflicts tabs, draft publishing/reverting, version history with diffs, undo/redo, Settings / Help / Changelog screens, dock switcher (left / right sidebar), live sync indicator — also a top-bar button (M) that toggles the panel open and closed |
 | `Mikiedi: Toggle demo data` | TEMPORARY (v0.5.2): fills the panel with fake log rows, conflicts, versions, diffs and a release so every layout and notification dot can be reviewed without bridge traffic |
 | `Mikiedi: Undo current page` | Step the Cadet copy of this page back to its previous state |
 | `Mikiedi: Redo current page` | Step the Cadet copy forward again (after an undo) |
@@ -135,6 +135,19 @@ mikiedi.is_excluded = function(name)
     or name:match("^Mikiedi/") ~= nil
     or name == "Mikiedi"
     or name == "CONFIG"
+end
+
+-- v0.6 Draft tab: cheap change detector for the candidate shortlist (the Lua
+-- env has no crypto). Length + strided byte sum; a collision only means one
+-- extra candidate page gets checked — the bridge verifies every candidate
+-- EXACTLY against the last published version, so a false positive is merely
+-- wasted bytes, never a wrong row.
+mikiedi.fingerprint = function(text)
+  local len = #text
+  local sum = 0
+  for i = 1, len, 13 do sum = sum + string.byte(text, i) * (i % 97) end
+  for i = math.max(1, len - 40), len do sum = sum + string.byte(text, i) * 3 end
+  return len .. "-" .. (sum % 2147483647)
 end
 
 mikiedi.check_slug = function(slug)
@@ -763,7 +776,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.5.21"
+local MIKIEDI_VERSION = "0.6.0"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -842,6 +855,73 @@ mikiedi.panel_payload = function()
     bridge_version = sResp.result.version
   end
 
+  -- v0.6 Draft tab: pages changed but not yet published. The candidate
+  -- shortlist runs here (mtime/fingerprint cache + no-baseline + conflicts);
+  -- the bridge then verifies every candidate EXACTLY against the last
+  -- published version from its own store and returns status + diffs.
+  -- Pages with a live conflict or error chip are re-sent every refresh
+  -- (mikiedi._draft_chips) so their chip survives unchanged content until
+  -- the underlying problem clears or the user clears the row.
+  local drafts = {}
+  do
+    local okP, pResp = pcall(mikiedi.call, { op = "pages" })
+    if okP and pResp.result and type(pResp.result.pages) == "table" then
+      local known = {}
+      for _, p in ipairs(pResp.result.pages) do known[p.slug] = p end
+      local cache = mikiedi._draft_fp_cache or {}
+      local chips = mikiedi._draft_chips or {}
+      local nowfp, entries = {}, {}
+      for _, meta in ipairs(space.listPages()) do
+        local name = meta.name or meta
+        if not mikiedi.is_excluded(name) and mikiedi.check_slug(name) then
+          local info = known[name]
+          local c = cache[name]
+          local mt = meta.lastModified
+          if info ~= nil and info.conflict ~= nil then
+            chips[name] = true
+          end
+          local okR, text = pcall(space.readPage, name)
+          if okR and type(text) == "string" then
+            local fp = mikiedi.fingerprint(text)
+            nowfp[name] = { fp = fp, mt = mt }
+            local changed = false
+            if info == nil then
+              changed = true -- never published from this space
+            elseif chips[name] then
+              changed = true -- conflict/error chip still standing
+            elseif c == nil then
+              changed = true -- first look at this page since the env booted
+            elseif c.fp ~= fp then
+              changed = true
+            elseif mt ~= nil and c.mt ~= nil and mt > c.mt then
+              changed = true
+            end
+            if changed then table.insert(entries, { slug = name, content = text }) end
+          end
+        end
+      end
+      mikiedi._draft_fp_cache = nowfp
+      if #entries > 0 then
+        local okD, dResp = pcall(mikiedi.call, { op = "drafts", pages = entries })
+        if okD and dResp.result and type(dResp.result.pages) == "table" then
+          local stillChips = {}
+          for _, d in ipairs(dResp.result.pages) do
+            local st = tostring(d.status or "")
+            if st == "conflict" or st == "error" then
+              stillChips[d.slug] = true
+            end
+            if st == "changed" or st == "new" or st == "conflict" or st == "error" then
+              table.insert(drafts, d)
+            end
+          end
+          -- Only replace the chip set on a SUCCESSFUL drafts round: a failed
+          -- call must not erase the standing chips it never saw.
+          mikiedi._draft_chips = stillChips
+        end
+      end
+    end
+  end
+
   local settings = {}
   local okSet, setResp = pcall(mikiedi.settings_snapshot)
   if okSet and type(setResp) == "table" then settings = setResp end
@@ -856,6 +936,7 @@ mikiedi.panel_payload = function()
     entries = entries,
     diffs = diffs,
     conflicts = conflicts,
+    drafts = drafts,
     settings = settings,
     repo = MIKIEDI_REPO,
     bridge_version = bridge_version,
@@ -924,6 +1005,86 @@ mikiedi.demo_payload = function(payload, slug)
     } } } },
   }
   payload.demo = true
+  -- v0.6 Draft tab demo rows: exercise every chip state, both diff modes,
+  -- pagination at the default 5-per-page, and an empty Recents panel.
+  local function dh(aStart, bStart, lines)
+    return { aStart = aStart, bStart = bStart, lines = lines }
+  end
+  payload.drafts = {
+    { slug = "tailscale-new", status = "changed", adds = 2, dels = 1, net = 1, hasMeta = true, baselineAt = "2026-11-30T10:00:00Z",
+      contentHunks = { dh(1, 1, {
+        { type = "ctx", a = 1, b = 1, text = "# Tailscale" },
+        { type = "add", b = 2, text = "Hello, world." },
+        { type = "del", a = 2, text = "Hi, vellum." },
+        { type = "ctx", a = 3, b = 3, text = "" },
+        { type = "ctx", a = 4, b = 4, text = "The quick" },
+        { type = "ctx", a = 5, b = 5, text = "brown fox" },
+      }) },
+      metaHunks = { dh(1, 1, {
+        { type = "ctx", a = 1, b = 1, text = "title: Tailscale" },
+        { type = "add", b = 2, text = "tags: [network, vpn]" },
+      }) },
+      contentTruncated = false, metaTruncated = false,
+      led = { "add", "del", "none", "none", "none" } },
+    { slug = "tailscale-vault", status = "changed", adds = 0, dels = 3, net = -3, hasMeta = false, baselineAt = "2026-11-29T18:00:00Z",
+      contentHunks = { dh(4, 4, {
+        { type = "del", a = 4, text = "- vault route 10.0.6.0/24" },
+        { type = "del", a = 5, text = "- vault route 10.0.7.0/24" },
+        { type = "del", a = 6, text = "- vault route 10.0.8.0/24" },
+      }) },
+      metaHunks = {},
+      contentTruncated = false, metaTruncated = false,
+      led = { "none", "del", "none", "none", "none" } },
+    { slug = "wyatt-kuhus", status = "conflict", adds = 1, dels = 1, net = 0, hasMeta = false, baselineAt = "2026-11-28T09:00:00Z",
+      detail = "Cadet's copy and this space's copy both changed — resolve from the Conflicts tab",
+      contentHunks = { dh(2, 2, {
+        { type = "del", a = 2, text = "Draft: update the hub page." },
+        { type = "add", b = 2, text = "Draft: rewrite the hub page intro." },
+      }) },
+      metaHunks = {},
+      contentTruncated = false, metaTruncated = false,
+      led = { "none", "add", "none", "none", "none" } },
+    { slug = "vellum-platform", status = "error", adds = 0, dels = 0, net = 0, hasMeta = true, baselineAt = "2026-11-27T12:00:00Z",
+      detail = "Mikiedi: validate failed: frontmatter block is never closed (no second '---' line)",
+      contentHunks = { dh(1, 1, {
+        { type = "ctx", a = 1, b = 1, text = "# Vellum platform" },
+      }) },
+      metaHunks = { dh(1, 1, {
+        { type = "del", a = 1, text = "tags: [platform]" },
+      }) },
+      contentTruncated = false, metaTruncated = false,
+      led = { "none", "none", "none", "none", "none" } },
+    { slug = "canvas-brief", status = "changed", adds = 14, dels = 9, net = 5, hasMeta = false, baselineAt = "2026-11-26T08:00:00Z",
+      contentHunks = { dh(3, 3, {
+        { type = "del", a = 3, text = "The coursework brief was weekly." },
+        { type = "add", b = 3, text = "The coursework brief is future-only, full term." },
+        { type = "ctx", a = 4, b = 4, text = "Front-load Wed/Fri, Saturday fine." },
+      }) },
+      metaHunks = {},
+      contentTruncated = false, metaTruncated = false,
+      led = { "none", "del", "add", "add", "none" } },
+    { slug = "aardvark-notes", status = "new", adds = 3, dels = 0, net = 3, hasMeta = false,
+      contentHunks = { dh(0, 1, {
+        { type = "add", b = 1, text = "# Aardvark notes" },
+        { type = "add", b = 2, text = "Brand new page, never published." },
+        { type = "add", b = 3, text = "Third line." },
+      }) },
+      metaHunks = {},
+      contentTruncated = false, metaTruncated = false,
+      led = { "add", "add", "none", "none", "none" } },
+    { slug = "backup-discipline", status = "changed", adds = 25, dels = 20, net = 5, hasMeta = true, baselineAt = "2026-11-25T16:00:00Z",
+      contentHunks = { dh(10, 10, {
+        { type = "del", a = 10, text = "Single copy on the box." },
+        { type = "add", b = 10, text = "3-2-1: three copies, two media, one off-box." },
+        { type = "ctx", a = 11, b = 11, text = "Audit every shipped archive." },
+      }) },
+      metaHunks = { dh(1, 1, {
+        { type = "add", b = 1, text = "tags: [backup]" },
+      }) },
+      contentTruncated = false, metaTruncated = false,
+      led = { "none", "none", "del", "add", "none" } },
+  }
+  payload.recents = {}
   return payload
 end
 
@@ -1118,6 +1279,70 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-diff .ctx { color: var(--meta-subtle-color, var(--subtle-color)); }
 .mk-diff .hdr { color: var(--tone-info, var(--subtle-color)); padding: 1px 6px; border-top: 1px solid var(--panel-border-color, rgba(128,128,128,.15)); background: var(--subtle-background-color); }
 
+/* --- v0.6 Draft tab -------------------------------------------------------- */
+.mk-draft-head { display: flex; align-items: center; justify-content: space-between; margin: 2px 0 6px; }
+.mk-draft-title { font-weight: 600; font-size: 14px; color: var(--root-color, inherit); }
+.mk-draft-filter { width: 150px; height: 24px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); background: var(--root-background-color, #fff); color: var(--root-color, inherit); border-radius: var(--ui-radius-lg, 6px); padding: 0 8px; font-size: 12px; font-family: inherit; }
+.mk-draft-filter:focus { outline: none; border-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); }
+.mk-draft-filter::placeholder { color: var(--meta-subtle-color, var(--subtle-color, #999)); }
+.mk-draft-table { border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-lg, 6px); overflow: hidden; }
+.mk-draft-row { display: flex; align-items: center; gap: 6px; padding: 0 6px; min-height: 26px; border-top: 1px solid var(--panel-border-color, rgba(128,128,128,.15)); }
+.mk-draft-row:first-child { border-top: none; }
+.mk-draft-row.thead { min-height: 28px; color: var(--subtle-color, #777); font-size: 11.5px; gap: 8px; }
+.mk-draft-row.current { background: color-mix(in srgb, var(--ui-accent-text-color, var(--tone-accent, #0059b8)) 16%, transparent); box-shadow: inset 3px 0 0 var(--ui-accent-text-color, var(--tone-accent, #0059b8)); }
+.mk-draft-check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; flex: 0 0 auto; }
+.mk-draft-check input { accent-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); margin: 0; }
+.mk-draft-name { flex: 1 1 auto; font-size: 12.5px; color: var(--root-color, inherit); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-draft-name:hover { text-decoration: underline; text-decoration-color: var(--subtle-color, #999); }
+.mk-draft-selinfo { color: var(--meta-color, #999); font-size: 11px; }
+.mk-chip { font-size: 10px; font-weight: 600; border-radius: var(--ui-radius-pill, 999px); padding: 1px 7px; cursor: pointer; flex: 0 0 auto; border: 1px solid transparent; }
+.mk-chip.conflict { background: color-mix(in srgb, var(--mk-warn, #FFD800) 22%, transparent); color: var(--root-color, inherit); border-color: color-mix(in srgb, var(--mk-warn, #FFD800) 55%, transparent); }
+.mk-chip.error { background: color-mix(in srgb, var(--mk-crit, #FF0000) 12%, transparent); color: var(--mk-crit, #FF0000); border-color: color-mix(in srgb, var(--mk-crit, #FF0000) 40%, transparent); }
+.mk-chip.new { background: color-mix(in srgb, var(--tone-info, #0059b8) 14%, transparent); color: var(--tone-info, var(--tone-accent, #0059b8)); border-color: color-mix(in srgb, var(--tone-info, #0059b8) 30%, transparent); }
+.mk-leds { display: flex; gap: 2px; flex: 0 0 auto; align-items: center; }
+.mk-led { width: 11px; height: 5px; border-radius: 2px; background: var(--subtle-background-color, rgba(128,128,128,.25)); }
+.mk-led.add { background: var(--tone-success, #1a7f37); }
+.mk-led.del { background: var(--mk-crit, #FF0000); }
+.mk-mini { background: none; border: none; color: var(--subtle-color, #777); font-family: inherit; font-size: 11px; cursor: pointer; padding: 2px 6px; border-radius: 4px; flex: 0 0 auto; }
+.mk-mini:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); }
+.mk-xbtn { color: var(--subtle-color, #777); }
+.mk-xbtn:hover { color: var(--mk-crit, #FF0000); }
+.mk-draft-diffwrap { flex: 1 1 100%; padding: 2px 4px 4px 22px; cursor: default; }
+.mk-draft-sumline { display: flex; justify-content: flex-end; align-items: center; gap: 8px; font-size: 11px; padding: 1px 2px 3px; color: var(--subtle-color, #777); }
+.mk-draft-sum .mk-pos { color: var(--tone-success, #1a7f37); font-weight: 600; }
+.mk-draft-sum .mk-neg { color: var(--mk-crit, #FF0000); font-weight: 600; }
+.mk-diff2 { font-family: var(--editor-monospace-font, monospace); font-size: 11px; height: 150px; min-height: 40px; overflow: auto; resize: vertical; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-lg, 6px); background: var(--root-background-color, transparent); position: relative; }
+.mk-diff2 .dl2 { display: flex; align-items: baseline; }
+.mk-diff2 .sg { flex: 0 0 14px; text-align: center; }
+.mk-diff2 .tx { flex: 1 1 auto; white-space: pre-wrap; word-break: break-word; padding-right: 8px; }
+.mk-diff2 .ln { flex: 0 0 auto; color: var(--meta-color, #999); font-size: 10px; padding-left: 8px; text-align: right; user-select: none; }
+.mk-diff2 .add { background: var(--tone-success-soft, rgba(26,127,55,.12)); color: var(--tone-success, #1a7f37); }
+.mk-diff2 .del { background: color-mix(in srgb, var(--mk-crit, #FF0000) 10%, transparent); color: var(--mk-crit, #FF0000); }
+.mk-diff2 .ctx { color: var(--meta-subtle-color, var(--subtle-color)); }
+.mk-diff2 .empty { color: var(--meta-color, #999); padding: 6px; }
+.mk-diff-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
+.mk-seg { display: inline-flex; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-pill, 999px); padding: 1px; gap: 1px; background: var(--subtle-background-color, rgba(128,128,128,.06)); }
+.mk-seg button { background: transparent; border: none; color: var(--subtle-color, #777); font-family: inherit; font-size: 10.5px; font-weight: 500; padding: 2px 9px; border-radius: var(--ui-radius-pill, 999px); cursor: pointer; }
+.mk-seg button.active { background: var(--root-background-color, #fff); color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.mk-draft-only { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--subtle-color, #777); cursor: pointer; user-select: none; }
+.mk-draft-only input { accent-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); margin: 0; }
+.mk-draft-foot { display: flex; justify-content: space-between; align-items: center; margin: 6px 2px; font-size: 11.5px; color: var(--subtle-color, #777); }
+.mk-draft-size { width: 34px; height: 20px; text-align: center; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-pill, 999px); background: var(--root-background-color, #fff); color: var(--root-color, inherit); font-size: 11.5px; font-family: inherit; }
+.mk-draft-size:focus { outline: none; border-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); }
+.mk-draft-pager { display: inline-flex; align-items: center; gap: 4px; }
+.mk-draft-pager .mk-icon { width: 20px; height: 20px; }
+.mk-draft-pagepill { min-width: 22px; text-align: center; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-pill, 999px); padding: 1px 7px; color: var(--root-color, inherit); }
+.mk-draft-btns { display: flex; justify-content: flex-end; gap: 8px; margin: 2px 0 10px; }
+.mk-btn { border: none; font-family: inherit; font-size: 12px; font-weight: 600; padding: 5px 16px; border-radius: var(--ui-radius-pill, 999px); cursor: pointer; background: var(--subtle-background-color, rgba(128,128,128,.15)); color: var(--root-color, inherit); }
+.mk-btn:hover { filter: brightness(1.06); }
+.mk-btn:disabled { opacity: .45; cursor: default; }
+.mk-btn:disabled:hover { filter: none; }
+.mk-btn-primary { background: var(--primary-button-background-color, var(--ui-accent-color, var(--tone-accent, #0059b8))); color: var(--primary-button-color, #fff); }
+.mk-draft-sect { font-weight: 600; font-size: 14px; color: var(--root-color, inherit); margin: 4px 0 6px; }
+.mk-recents { border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-lg, 6px); min-height: 90px; padding: 8px; }
+.mk-foot-danger { background: var(--tone-danger, var(--mk-crit, #FF0000)) !important; }
+.mk-conflict.flash { outline: 2px solid var(--ui-accent-text-color, var(--tone-accent, #0059b8)); outline-offset: 2px; }
+
 .mk-conflict { border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .mk-conflict .mk-conflict-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .mk-conflict .mk-conflict-slug { font-weight: 600; cursor: pointer; color: var(--link-color, #0059b8); }
@@ -1168,7 +1393,8 @@ html, body { margin: 0; padding: 0; height: 100%; }
       <button class="mk-icon" id="mk-refresh" title="Refresh — re-fetch log, versions and conflicts"></button>
       <button class="mk-icon" data-act="settings" id="mk-gear" title="Settings"></button>
       <div class="mk-tabs">
-        <button class="mk-tab active" data-tab="logs">Logs</button>
+        <button class="mk-tab active" data-tab="draft">Draft</button>
+        <button class="mk-tab" data-tab="history">History</button>
         <button class="mk-tab" data-tab="conflicts">Conflicts<span class="mk-badge-dot" id="mk-confcount" hidden></span></button>
       </div>
     </div>
@@ -1193,7 +1419,28 @@ html, body { margin: 0; padding: 0; height: 100%; }
     </div>
   </div>
   <div class="mk-body">
-    <section class="mk-screen" id="mk-screen-logs">
+    <section class="mk-screen" id="mk-screen-draft">
+      <div class="mk-draft-head">
+        <span class="mk-draft-title">Changes</span>
+        <input class="mk-draft-filter" id="mk-draft-filter" type="text" placeholder="Page" spellcheck="false" autocomplete="off">
+      </div>
+      <div class="mk-draft-table" id="mk-draft-list"></div>
+      <div class="mk-draft-foot">
+        <span class="mk-draft-count">Show <input id="mk-draft-size" class="mk-draft-size" type="text" inputmode="numeric" value="5"> items</span>
+        <span class="mk-draft-pager">
+          <button class="mk-icon" id="mk-draft-prev" title="Previous page"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>
+          <span class="mk-draft-pagepill" id="mk-draft-pageno">1</span>
+          <button class="mk-icon" id="mk-draft-next" title="Next page"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button>
+        </span>
+      </div>
+      <div class="mk-draft-btns">
+        <button class="mk-btn" id="mk-draft-revert" disabled>Revert</button>
+        <button class="mk-btn mk-btn-primary" id="mk-draft-publish" disabled>Publish</button>
+      </div>
+      <div class="mk-draft-sect">Recents</div>
+      <div class="mk-recents" id="mk-recents"><div class="mk-note">Nothing here yet.</div></div>
+    </section>
+    <section class="mk-screen" id="mk-screen-history">
       <div class="mk-sect" id="mk-versions"></div>
       <div class="mk-btns" id="mk-undo"></div>
       <div class="mk-diffselline" id="mk-diffsel"></div>
@@ -1565,15 +1812,106 @@ command.define {
   end,
 }
 
+command.define {
+  name = "Mikiedi: Panel drafts publish",
+  hide = true,
+  run = function(args)
+    -- v0.6 Draft tab: batch-publish the checkbox selection. Reuses the same
+    -- publish engine as the commands (conflicts/adopt/stale-editor behave
+    -- identically); the panel refreshes its data afterwards, where published
+    -- pages drop out and conflicted/error pages show their chips.
+    local slugs = {}
+    if type(args) == "table" then
+      local list = args.arrayPart or args
+      for _, s in ipairs(list) do
+        if type(s) == "string" and s ~= "" then table.insert(slugs, s) end
+      end
+    end
+    if #slugs == 0 then return { ok = false, err = "no pages selected" } end
+    local published = 0
+    local ok, err = pcall(function()
+      local entries = {}
+      for _, slug in ipairs(slugs) do
+        local okR, text = pcall(space.readPage, slug)
+        if okR and type(text) == "string" then
+          table.insert(entries, { slug = slug, content = text })
+        end
+      end
+      if #entries == 0 then error("none of the selected pages could be read", 0) end
+      mikiedi.publish_pages(entries)
+      published = #entries
+    end)
+    if not ok then return { ok = false, err = tostring(err) } end
+    return { ok = true, published = published }
+  end,
+}
+
+command.define {
+  name = "Mikiedi: Panel drafts revert",
+  hide = true,
+  run = function(args)
+    -- v0.6 Draft tab Revert: restore the selected pages to what SilverBullet
+    -- last published, from the bridge's own version store. This is NOT a
+    -- sync — Cadet memory is never fetched and never written.
+    local slugs = {}
+    if type(args) == "table" then
+      local list = args.arrayPart or args
+      for _, s in ipairs(list) do
+        if type(s) == "string" and s ~= "" then table.insert(slugs, s) end
+      end
+    end
+    if #slugs == 0 then return { ok = false, err = "no pages selected" } end
+    local reverted, errors = {}, {}
+    local ok, err = pcall(function()
+      local resp = mikiedi.call({ op = "revert", slugs = slugs })
+      for _, r in ipairs(resp.result.pages) do
+        if r.status == "reverted" and r.content ~= nil then
+          space.writePage(r.slug, r.content)
+          table.insert(reverted, r.slug)
+        else
+          table.insert(errors, r.slug .. ": " .. (r.issues and r.issues[1] or "revert failed"))
+        end
+      end
+    end)
+    if not ok then return { ok = false, err = tostring(err) } end
+    return { ok = true, reverted = reverted, errors = errors }
+  end,
+}
+
+command.define {
+  name = "Mikiedi: Panel drafts clear",
+  hide = true,
+  run = function(args)
+    -- v0.6 Draft tab clear (X): hide one draft row until its content changes
+    -- again. Nothing is written, published or adopted.
+    local slug, content = "", nil
+    if type(args) == "table" then
+      local a1 = args[1] or (args.arrayPart and args.arrayPart[1]) or ""
+      local a2 = args[2] or (args.arrayPart and args.arrayPart[2]) or nil
+      slug = tostring(a1)
+      if type(a2) == "string" then content = a2 end
+    end
+    if slug == "" or content == nil then return { ok = false, err = "no draft row given" } end
+    local ok, err = pcall(function()
+      mikiedi.call({ op = "clearDrafts", pages = { { slug = slug, content = content } } })
+    end)
+    if not ok then return { ok = false, err = tostring(err) } end
+    return { ok = true }
+  end,
+}
+
 mikiedi.help_html = function()
   local parts = {
     [[<div><b>Mikiedi</b> is the bridge between this SilverBullet space and a Cadet assistant's memory store. Pages you publish here are validated, revision-guarded (CAS), snapshotted, journaled, and versioned on the Cadet side. Conflicts are preserved, never auto-resolved. This space is a front-end: Cadet's copy is the canonical one.</div>]],
     [[<div><h3>Panel layout</h3><ul>
 <li><b>Header:</b> the version badge (dotted underline) opens the changelog screen, the panel icon moves the panel (left / right sidebar), and X closes it. Pressing the top-bar Mikiedi button again closes the panel, like native sidebars; your placement and (on left/right, desktop) the sidebar width are remembered. The sidebar drag strip sits on the panel's inner edge.</li>
-<li><b>Tab row:</b> the circular arrow refreshes (it also spins on its own while a sync runs in the background), the gear opens Settings, and the pill tabs switch between Logs and Conflicts — the Conflicts tab carries a count badge when conflicts exist. The bug icon opens the issue tracker, the cat icon the repository, and Help opens this screen. Whichever screen is open shows its control in the theme's accent color, like native sidebars.</li>
+<li><b>Tab row:</b> the circular arrow refreshes (it also spins on its own while a sync runs in the background), the gear opens Settings, and the pill tabs switch between Draft, History and Conflicts — the Conflicts tab carries a count badge when conflicts exist. The bug icon opens the issue tracker, the cat icon the repository, and Help opens this screen. Whichever screen is open shows its control in the theme's accent color, like native sidebars.</li>
 <li><b>Notification banner:</b> notices appear in a strip between the tab row and the content, one at a time in priority order (close one to see the next; "+N" counts the rest). Regular notices use the accent highlighter tone; warns are school-bus yellow; critical is exact red. Notices clamp to a single line; when the full text is longer, a <code>More</code> button opens the complete notice. Clickable notices (updates, mismatches) take you to the relevant place. Anything can queue one — update availability, a SilverBullet/Cadet version mismatch, hard bridge failures.</li>
 </ul></div>]],
-    [[<div><h3>Logs tab</h3><ul>
+    [[<div><h3>Draft tab</h3><ul>
+<li><b>Changes</b> — pages changed here but not yet published, A-Z. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection; <b>Revert</b> returns it to the last published version (unpublished edits are lost — nothing is fetched from Cadet). The X hides a row until the page changes again. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details.</li>
+</ul></div>]],
+    [[<div><h3>History tab</h3><ul>
 <li><b>Versions</b> — the current page's recorded history; the diff viewer compares any two of the ten most recent states. Undo/redo step the Cadet copy back and forward.</li>
 <li><b>Operation log</b> — recent bridge operations; click a row to open that page.</li>
 </ul></div>]],
@@ -1819,13 +2157,33 @@ function renderBanner() {
 }
 // "More" popup: dims the sidebar and shows the full notice in a rounded box.
 const popupEl = el("mk-popup");
+// The popup footer is rebuilt per dialog: the standard dialogue gets its
+// single OK button back every time; custom dialogs (Draft tab error chips,
+// revert/clear confirmations) put their option buttons in its place.
+function popupFoot(buttons) {
+  const foot = document.querySelector(".mk-popup-foot");
+  foot.innerHTML = "";
+  for (const b of buttons || [{ label: "OK" }]) {
+    const btn = document.createElement("button");
+    btn.textContent = b.label;
+    if (b.danger) btn.classList.add("mk-foot-danger");
+    btn.addEventListener("click", (ev) => { ev.stopPropagation(); closePopup(); if (b.cb) b.cb(); });
+    foot.appendChild(btn);
+  }
+}
 function openPopup(html) {
+  popupFoot(null);
   el("mk-popup-content").innerHTML = html;
+  popupEl.hidden = false;
+}
+// The standard dialogue with option buttons next to / in place of OK.
+function openDialog(html, buttons) {
+  el("mk-popup-content").innerHTML = html;
+  popupFoot(buttons);
   popupEl.hidden = false;
 }
 function closePopup() { popupEl.hidden = true; }
 el("mk-popup-close").addEventListener("click", (ev) => { ev.stopPropagation(); closePopup(); });
-el("mk-popup-ok").addEventListener("click", (ev) => { ev.stopPropagation(); closePopup(); });
 el("mk-popup-backdrop").addEventListener("click", closePopup);
 el("mk-banner-morebtn").addEventListener("click", (ev) => {
   ev.stopPropagation();
@@ -1908,7 +2266,7 @@ async function bootNotices() {
 }
 
 // --- state ---
-let screen = "logs";
+let screen = "draft";
 let updates = null;
 let spinTimer = null;
 
@@ -2167,6 +2525,7 @@ function renderConflicts() {
   for (const c of conflicts) {
     const box = document.createElement("div");
     box.className = "mk-conflict";
+    box.id = "mk-conflict-" + c.slug;
     box.innerHTML = "<div class='mk-conflict-head'><span class='mk-conflict-slug'>" + esc(c.slug) + "</span>" +
       "<span class='mk-conflict-at'>" + esc(c.at || "") + "</span></div>" +
       "<div class='mk-btns'><button data-a='keep-cadet'>Keep Cadet's</button><button data-a='publish-sb' class='mk-primary'>Publish this space's</button></div>";
@@ -2224,9 +2583,381 @@ function renderSettings() {
   });
 }
 
+// --- v0.6 Draft tab: pages changed but not yet published --------------------
+// Per-session UI state (survives refreshes within this panel's lifetime).
+const draftState = {
+  filter: "",
+  pageSize: 5,
+  page: 0,
+  checked: {},     // slug -> checked
+  expanded: {},    // slug -> expanded
+  mode: {},        // slug -> "content" | "meta"
+  only: {},        // slug -> only-show-changes
+  heights: {},     // slug -> user-resized diff height (px)
+  seenCurrent: {}, // slugs auto-expanded once as "the page you are viewing"
+};
+
+const draftEsc = esc;
+
+function fuzzyScore(needle, hay) {
+  if (!needle) return 1;
+  const n = needle.toLowerCase(), h = hay.toLowerCase();
+  let score = 0, i = 0, streak = 0;
+  for (let j = 0; j < h.length && i < n.length; j++) {
+    if (h[j] === n[i]) {
+      i++;
+      streak++;
+      score += 2 + streak;
+      if (j === 0 || " \t-_./#>".includes(h[j - 1])) score += 3;
+    } else streak = 0;
+  }
+  return i === n.length ? score : 0;
+}
+
+function draftContentMatches(d, needle) {
+  const hunks = asArr(d.contentHunks).concat(asArr(d.metaHunks));
+  for (const h of hunks) for (const l of asArr(h.lines)) {
+    if (fuzzyScore(needle, l.text || "") > 0) return true;
+  }
+  return false;
+}
+
+// Filtered + A-Z sorted rows (fuzzy: title matches first, content after).
+function draftRows() {
+  const all = asArr(data.drafts).slice().sort((a, b) => String(a.slug || "").localeCompare(String(b.slug || "")));
+  const needle = draftState.filter.trim();
+  if (!needle) return all;
+  const titleHits = [], contentHits = [];
+  for (const d of all) {
+    const ts = fuzzyScore(needle, String(d.slug || ""));
+    if (ts > 0) { d.__score = ts; titleHits.push(d); }
+    else if (draftContentMatches(d, needle)) contentHits.push(d);
+  }
+  titleHits.sort((a, b) => (b.__score - a.__score) || String(a.slug || "").localeCompare(String(b.slug || "")));
+  return titleHits.concat(contentHits);
+}
+
+function draftLedHtml(leds) {
+  const arr = asArr(leds);
+  let s = "<span class='mk-leds'>";
+  for (let i = 0; i < 5; i++) {
+    const v = arr[i] || "none";
+    s += "<span class='mk-led " + (v === "add" ? "add" : v === "del" ? "del" : "") + "'></span>";
+  }
+  return s + "</span>";
+}
+
+function draftCounts(d, mode) {
+  const hunks = mode === "meta" ? asArr(d.metaHunks) : asArr(d.contentHunks);
+  let adds = 0, dels = 0;
+  for (const h of hunks) for (const l of asArr(h.lines)) {
+    if (l.type === "add") adds++;
+    else if (l.type === "del") dels++;
+  }
+  return { adds, dels };
+}
+
+// Diff body: sign, text, line number on the right.
+function draftDiffHtml(d, mode) {
+  const hunks = mode === "meta" ? asArr(d.metaHunks) : asArr(d.contentHunks);
+  const only = draftState.only[d.slug];
+  const out = [];
+  let shown = 0;
+  for (const h of hunks) for (const l of asArr(h.lines)) {
+    const isCtx = !l.type || l.type === "ctx" || l.type === "context";
+    if (only && isCtx) continue;
+    const sign = l.type === "add" ? "+" : l.type === "del" ? "−" : " ";
+    const ln = l.type === "del" ? l.a : l.b;
+    out.push("<div class='dl2 " + (isCtx ? "ctx" : draftEsc(l.type)) + "'>" +
+      "<span class='sg'>" + sign + "</span>" +
+      "<span class='tx'>" + (draftEsc(l.text || "") || "&nbsp;") + "</span>" +
+      "<span class='ln'>" + draftEsc(String(ln == null ? "" : ln)) + "</span></div>");
+    shown++;
+  }
+  if (!shown) return "<div class='dl2 empty'>Nothing to show.</div>";
+  return out.join("");
+}
+
+function draftChipHtml(d) {
+  const slug = draftEsc(d.slug);
+  if (d.status === "conflict") {
+    return "<span class='mk-chip conflict' data-chip='" + slug + "' title='" + draftEsc(d.detail || "conflict") + "'>conflict</span>";
+  }
+  if (d.status === "error") {
+    return "<span class='mk-chip error' data-chip='" + slug + "' title='" + draftEsc(d.detail || "error") + "'>error</span>";
+  }
+  if (d.status === "new") {
+    return "<span class='mk-chip new' title='Never published from this space'>new</span>";
+  }
+  return "";
+}
+
+function selectedSlugs() {
+  return draftRows().filter((d) => draftState.checked[d.slug]).map((d) => d.slug);
+}
+
+function updateDraftButtons(rows) {
+  const sel = selectedSlugs();
+  const pub = el("mk-draft-publish");
+  const rev = el("mk-draft-revert");
+  pub.textContent = "Publish (" + sel.length + ")";
+  pub.disabled = sel.length === 0;
+  rev.disabled = sel.length === 0;
+  const allBox = el("mk-draft-all");
+  if (allBox) {
+    const n = rows.filter((d) => draftState.checked[d.slug]).length;
+    allBox.checked = rows.length > 0 && n === rows.length;
+    allBox.indeterminate = n > 0 && n < rows.length;
+  }
+}
+
+function updateDraftPager(total) {
+  const ps = Math.max(1, draftState.pageSize);
+  const maxPage = Math.max(0, Math.ceil(total / ps) - 1);
+  if (draftState.page > maxPage) draftState.page = maxPage;
+  if (draftState.page < 0) draftState.page = 0;
+  el("mk-draft-pageno").textContent = String(total === 0 ? 0 : draftState.page + 1);
+  el("mk-draft-prev").disabled = draftState.page <= 0;
+  el("mk-draft-next").disabled = draftState.page >= maxPage;
+}
+
+function renderDraft() {
+  const box = el("mk-draft-list");
+  const slugNow = data.slug;
+  // The page the user is viewing: highlighted + expanded (once per appearance).
+  if (slugNow && !draftState.seenCurrent[slugNow]) {
+    draftState.seenCurrent[slugNow] = true;
+    draftState.expanded[slugNow] = true;
+  }
+  const present = new Set(asArr(data.drafts).map((d) => d.slug));
+  for (const k of Object.keys(draftState.checked)) if (!present.has(k)) delete draftState.checked[k];
+  for (const k of Object.keys(draftState.expanded)) if (!present.has(k)) delete draftState.expanded[k];
+
+  const rows = draftRows();
+  const ps = Math.max(1, draftState.pageSize);
+  const pageRows = rows.slice(draftState.page * ps, draftState.page * ps + ps);
+
+  const out = [];
+  out.push(
+    "<div class='mk-draft-row thead'>" +
+    "<label class='mk-draft-check'><input type='checkbox' id='mk-draft-all'><span>Select all</span></label>" +
+    "<span style='flex:1'></span>" +
+    "<button class='mk-mini' id='mk-draft-expand'>Expand all ⌄</button>" +
+    "<button class='mk-mini' id='mk-draft-collapse'>Collapse all ⌃</button>" +
+    "</div>"
+  );
+  for (const d of pageRows) {
+    const slug = draftEsc(d.slug);
+    const isCurrent = slugNow && d.slug === slugNow;
+    out.push("<div class='mk-draft-row" + (isCurrent ? " current" : "") + "' data-r='" + slug + "'>" +
+      "<label class='mk-draft-check'><input type='checkbox' data-c='" + slug + "'" + (draftState.checked[d.slug] ? " checked" : "") + "></label>" +
+      "<span class='mk-draft-name' data-n='" + slug + "' title='" + slug + "'>" + slug + "</span>" +
+      draftChipHtml(d) +
+      draftLedHtml(d.led) +
+      "<button class='mk-icon mk-xbtn' data-x='" + slug + "' title='Clear from the list until it changes again'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M18 6 6 18M6 6l12 12'/></svg></button>" +
+      "<button class='mk-icon' data-e='" + slug + "' title='" + (draftState.expanded[d.slug] ? "Collapse" : "Expand") + " diff'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" + (draftState.expanded[d.slug] ? "<path d='m18 15-6-6-6 6'/>" : "<path d='m6 9 6 6 6-6'/>") + "</svg></button>" +
+      "</div>");
+    if (draftState.expanded[d.slug]) {
+      const mode = draftState.mode[d.slug] || "content";
+      const hasMeta = Boolean(d.hasMeta);
+      const effMode = mode === "meta" && !hasMeta ? "content" : mode;
+      const counts = draftCounts(d, effMode);
+      const net = counts.adds - counts.dels;
+      const h = draftState.heights[d.slug] || 150;
+      out.push("<div class='mk-draft-diffwrap' data-w='" + slug + "'>" +
+        "<div class='mk-draft-sumline'><span class='mk-draft-sum'>" +
+        "<span class='mk-pos'>+" + counts.adds + "</span>/<span class='mk-neg'>-" + counts.dels + "</span>" +
+        ", net " + (net >= 0 ? "+" : "") + net +
+        ((effMode === "content" && d.contentTruncated) || (effMode === "meta" && d.metaTruncated) ? " · diff truncated" : "") +
+        "</span></div>" +
+        "<div class='mk-diff2' data-d='" + slug + "' style='height:" + h + "px'>" + draftDiffHtml(d, effMode) + "</div>" +
+        "<div class='mk-diff-foot'>" +
+        "<span class='mk-seg' data-s='" + slug + "'>" +
+        "<button data-m='content'" + (effMode === "content" ? " class='active'" : "") + (hasMeta ? "" : " title='No frontmatter on this page'") + ">Content</button>" +
+        "<button data-m='meta'" + (effMode === "meta" ? " class='active'" : "") + (hasMeta ? "" : " disabled") + ">Metadata</button>" +
+        "</span>" +
+        "<label class='mk-draft-only'><input type='checkbox' data-o='" + slug + "'" + (draftState.only[d.slug] ? " checked" : "") + "><span>Only show changes</span></label>" +
+        "</div></div>");
+    }
+  }
+  box.innerHTML = out.join("");
+  updateDraftPager(rows.length);
+  updateDraftButtons(rows);
+}
+
+async function draftPublishSelected() {
+  const slugs = selectedSlugs();
+  if (!slugs.length) return;
+  const pub = el("mk-draft-publish");
+  pub.disabled = true;
+  try {
+    const r = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel drafts publish", slugs));
+    if (r && r.ok === false) await call("editor.flashNotification", "Mikiedi: " + (r.err || "publish failed"));
+    else {
+      const n = r && r.published != null ? r.published : slugs.length;
+      await call("editor.flashNotification", "Mikiedi: publishing " + n + " page" + (n === 1 ? "" : "s") + "…");
+    }
+  } catch (e) {
+    await call("editor.flashNotification", "Mikiedi: " + (e && e.message ? e.message : "publish failed"));
+  }
+  for (const s of slugs) delete draftState.checked[s];
+  await refreshData(true);
+}
+
+function draftRevertSelected() {
+  const slugs = selectedSlugs();
+  if (!slugs.length) return;
+  const list = slugs.map((s) => "<b>" + draftEsc(s) + "</b>").join(", ");
+  openDialog(
+    "<div>Revert " + (slugs.length === 1 ? "<b>" + draftEsc(slugs[0]) + "</b>" : slugs.length + " pages (" + list + ")") + " to the last published version?</div>" +
+    "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>Unpublished local edits to these pages will be lost. This restores what SilverBullet itself published — Cadet memory is not fetched.</div>",
+    [
+      { label: "Revert", danger: true, cb: async () => {
+        try {
+          const r = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel drafts revert", slugs));
+          if (r && r.ok === false) await call("editor.flashNotification", "Mikiedi: " + (r.err || "revert failed"));
+          else {
+            const n = r && r.reverted ? asArr(r.reverted).length : 0;
+            const errs = r && r.errors ? asArr(r.errors) : [];
+            await call("editor.flashNotification", "Mikiedi: reverted " + n + " page" + (n === 1 ? "" : "s") + (errs.length ? " — " + errs.join("; ") : ""));
+          }
+        } catch (e) {
+          await call("editor.flashNotification", "Mikiedi: " + (e && e.message ? e.message : "revert failed"));
+        }
+        for (const s of slugs) delete draftState.checked[s];
+        await refreshData(true);
+      } },
+      { label: "Cancel" },
+    ]
+  );
+}
+
+function draftClearOne(slug) {
+  openDialog(
+    "<div>Hide <b>" + draftEsc(slug) + "</b> from the Changes list until the page changes again?</div>" +
+    "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>Nothing is published, reverted or written — the row just stays out of the list while its content stays as it is now.</div>",
+    [
+      { label: "Clear", danger: true, cb: async () => {
+        try {
+          const r = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel drafts clear", [slug]));
+          if (r && r.ok === false) await call("editor.flashNotification", "Mikiedi: " + (r.err || "clear failed"));
+        } catch (e) {
+          await call("editor.flashNotification", "Mikiedi: " + (e && e.message ? e.message : "clear failed"));
+        }
+        await refreshData(true);
+      } },
+      { label: "Cancel" },
+    ]
+  );
+}
+
+function draftChipClick(slug, status) {
+  if (status === "conflict") {
+    show("conflicts");
+    const row = document.getElementById("mk-conflict-" + slug);
+    if (row) {
+      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      row.classList.add("flash");
+      setTimeout(() => row.classList.remove("flash"), 2200);
+    }
+    return;
+  }
+  // Error chip: the standard dialogue, with the actions next to the OK button.
+  const d = asArr(data.drafts).find((x) => x.slug === slug);
+  const detail = d && d.detail ? draftEsc(d.detail) : "The last operation on this page failed.";
+  openDialog(
+    "<div><b>" + draftEsc(slug) + "</b> was sent back to drafts.</div>" +
+    "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>" + detail + "</div>",
+    [
+      { label: "Open page", cb: () => call("editor.navigate", slug) },
+      { label: "OK" },
+    ]
+  );
+}
+
+// Static Draft controls: header inputs, pager, action buttons, list delegation.
+function wireDraft() {
+  const df = el("mk-draft-filter");
+  df.addEventListener("input", () => { draftState.filter = df.value; draftState.page = 0; renderDraft(); });
+  const dsz = el("mk-draft-size");
+  dsz.addEventListener("change", () => {
+    const v = Math.max(1, Math.min(200, parseInt(dsz.value, 10) || 5));
+    dsz.value = String(v);
+    draftState.pageSize = v;
+    draftState.page = 0;
+    renderDraft();
+  });
+  el("mk-draft-prev").addEventListener("click", () => { if (draftState.page > 0) { draftState.page--; renderDraft(); } });
+  el("mk-draft-next").addEventListener("click", () => { draftState.page++; renderDraft(); });
+  el("mk-draft-publish").addEventListener("click", draftPublishSelected);
+  el("mk-draft-revert").addEventListener("click", draftRevertSelected);
+
+  const list = el("mk-draft-list");
+  list.addEventListener("change", (ev) => {
+    const t = ev.target;
+    if (t.id === "mk-draft-all") {
+      const rows = draftRows();
+      for (const d of rows) { if (t.checked) draftState.checked[d.slug] = true; else delete draftState.checked[d.slug]; }
+      renderDraft();
+      return;
+    }
+    if (t.dataset && t.dataset.c) {
+      if (t.checked) draftState.checked[t.dataset.c] = true; else delete draftState.checked[t.dataset.c];
+      updateDraftButtons(draftRows());
+      return;
+    }
+    if (t.dataset && t.dataset.o) {
+      draftState.only[t.dataset.o] = t.checked;
+      renderDraft();
+      return;
+    }
+  });
+  list.addEventListener("click", (ev) => {
+    const t = ev.target.closest("[data-e],[data-x],[data-chip],[data-n],[data-m],[data-r],#mk-draft-expand,#mk-draft-collapse");
+    if (!t) return;
+    if (t.id === "mk-draft-expand" || t.id === "mk-draft-collapse") {
+      const on = t.id === "mk-draft-expand";
+      for (const d of draftRows()) draftState.expanded[d.slug] = on;
+      renderDraft();
+      return;
+    }
+    if (t.dataset.m && t.dataset.s) {
+      draftState.mode[t.dataset.s] = t.dataset.m;
+      renderDraft();
+      return;
+    }
+    const slug = t.dataset.e || t.dataset.x || t.dataset.chip || t.dataset.n || t.dataset.r;
+    if (t.dataset.x) { draftClearOne(slug); return; }
+    if (t.dataset.chip) {
+      const d = asArr(data.drafts).find((x) => x.slug === slug);
+      draftChipClick(slug, d ? d.status : "error");
+      return;
+    }
+    if (t.dataset.n) { call("editor.navigate", t.dataset.n); return; }
+    if (t.dataset.e) {
+      draftState.expanded[t.dataset.e] = !draftState.expanded[t.dataset.e];
+      renderDraft();
+      return;
+    }
+    // Row click toggles the diff unless a control was hit.
+    draftState.expanded[slug] = !draftState.expanded[slug];
+    renderDraft();
+  });
+  // Persist user-resized diff heights (CSS resize handle) per session.
+  let lastDiff = null;
+  list.addEventListener("mousedown", (ev) => { lastDiff = ev.target.closest(".mk-diff2") || null; });
+  document.addEventListener("mouseup", () => {
+    if (lastDiff && lastDiff.dataset && lastDiff.dataset.d) {
+      draftState.heights[lastDiff.dataset.d] = lastDiff.offsetHeight;
+    }
+    lastDiff = null;
+  });
+}
+
 function renderAll() {
   el("mk-version").textContent = "v" + (data.version || "0.0.0");
   applyUpdateDot();
+  renderDraft();
   renderVersions();
   renderLog();
   renderConflicts();
@@ -2768,6 +3499,7 @@ mikiedi_panel_script_b = table.concat({
 "  ensureMobileDockSync(window.frameElement ? window.frameElement.dataset.slot : null);",
 "  renderAll();",
 "  renderSettings();",
+"  wireDraft();",
 "  // Demo notices (fake update prompts + a long lorem ipsum) exercise the",
 "  // banner stack and the \"More\" popup. Deliberately NOT once-marked: every",
 "  // re-render re-queues them so they can be tested repeatedly.",

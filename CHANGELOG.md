@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.6.0 — 2026-12-03
+
+- **The Draft tab: Mikiedi's first full user interface, replacing the
+  command-first flow for the core publish/revert loop.** Tabs are now
+  **Draft | History | Conflicts**; Draft is the default. History (the
+  former Logs) and Conflicts remain dev UI for now.
+- **Changes list:** every page changed here but not yet published, A-Z,
+  with a fuzzy Filter box (native pages-style, grey `Page` placeholder) that
+  matches titles first and diff content after. Rows carry a checkbox, a
+  status chip when a conflict or error sent the page back to drafts (a
+  conflict chip jumps to the Conflicts tab and scrolls to the conflict; an
+  error chip opens the standard dialogue with its actions next to OK), a
+  five-LED red/grey/green change map, a clear button (hides the row until
+  the page changes again), and an expand chevron.
+- **Expanded diff:** content vs metadata (frontmatter) selector, line
+  numbers on the right, an only-show-changes toggle, a `+adds/-dels, net`
+  summary above the diff, and a resizable diff box (drag the bottom-right
+  handle; height sticks per row for the session). The page you are viewing
+  is highlighted in the accent tone and auto-expanded once.
+- **Pagination + actions:** `Show [N] items` with arrows; **Publish (N)**
+  publishes the checkbox selection through the same validated, CAS-guarded
+  engine as the commands; **Revert** returns the selection to what
+  SilverBullet last published — read from the bridge's own version store,
+  **never fetched from Cadet memory** (this is a restore, not a sync).
+  Revert and clear both confirm through the standard dialogue.
+- **Recents** section is scaffolded but intentionally blank in 0.6.0.
+- Engine: new `drafts` op (per-page status: changed/new/conflict/error, with
+  content and frontmatter diffs computed against the last published
+  version), `revert` op, and `clearDrafts` op (dismissal keyed to the local
+  content hash — editing the page again brings the row back). 83/83 tests.
+
 ## 0.5.21 — 2026-12-03
 
 - **Closing sidebars through their own close buttons (X) misrouted the next

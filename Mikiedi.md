@@ -871,6 +871,11 @@ mikiedi.panel_payload = function()
       local cache = mikiedi._draft_fp_cache or {}
       local chips = mikiedi._draft_chips or {}
       local nowfp, entries = {}, {}
+      -- A page whose last bridge verdict was a DRAFT state (new / changed /
+      -- conflict / error) keeps being re-sent until the bridge resolves it:
+      -- "seen" must never mean "handled", or an unresolved situation would
+      -- silently drop out of the list.
+      local DRAFT_STATE = { new = true, changed = true, conflict = true, error = true }
       for _, meta in ipairs(space.listPages()) do
         local name = meta.name or meta
         if not mikiedi.is_excluded(name) and mikiedi.check_slug(name) then
@@ -883,16 +888,21 @@ mikiedi.panel_payload = function()
           local okR, text = pcall(space.readPage, name)
           if okR and type(text) == "string" then
             local fp = mikiedi.fingerprint(text)
-            nowfp[name] = { fp = fp, mt = mt }
+            nowfp[name] = { fp = fp, mt = mt, status = c and c.status or nil }
             local changed = false
-            if info == nil then
-              changed = true -- never published from this space
+            if info == nil or info.lastPublishedAt == nil then
+              -- Never published from this space: always a candidate. The
+              -- fingerprint cache only gates pages the bridge already has a
+              -- published baseline for.
+              changed = true
             elseif chips[name] then
               changed = true -- conflict/error chip still standing
             elseif c == nil then
               changed = true -- first look at this page since the env booted
             elseif c.fp ~= fp then
               changed = true
+            elseif DRAFT_STATE[c.status] then
+              changed = true -- unresolved on the bridge side: re-verify
             elseif mt ~= nil and c.mt ~= nil and mt > c.mt then
               changed = true
             end
@@ -900,10 +910,20 @@ mikiedi.panel_payload = function()
           end
         end
       end
-      mikiedi._draft_fp_cache = nowfp
       if #entries > 0 then
+        -- A-Z before sending: the bridge caps its per-row diff text at a
+        -- fixed count, so a deterministic order keeps the capped rows sorted
+        -- to the end of the panel list.
+        table.sort(entries, function(a, b) return a.slug < b.slug end)
         local okD, dResp = pcall(mikiedi.call, { op = "drafts", pages = entries })
         if okD and dResp.result and type(dResp.result.pages) == "table" then
+          -- Only adopt the new fingerprint cache on a SUCCESSFUL drafts round:
+          -- a failed call must not mark changed pages as already-seen (they
+          -- would silently drop out of the list until they change again).
+          for _, d in ipairs(dResp.result.pages) do
+            if nowfp[d.slug] then nowfp[d.slug].status = tostring(d.status or "") end
+          end
+          mikiedi._draft_fp_cache = nowfp
           local stillChips = {}
           for _, d in ipairs(dResp.result.pages) do
             local st = tostring(d.status or "")
@@ -978,6 +998,7 @@ mikiedi.demo_payload = function(payload, slug)
   payload.conflicts = {
     { slug = "demo-note", at = "2026-11-29T15:05:00Z" },
     { slug = "demo-long", at = "2026-11-29T15:12:00Z" },
+    { slug = "wyatt-kuhus", at = "2026-11-28T09:00:00Z" },
   }
   payload.versions = {
     { hash = "demo0001", at = "2026-11-29T14:00:00Z", op = "publish", outcome = "published" },
@@ -1419,7 +1440,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
     </div>
   </div>
   <div class="mk-body">
-    <section class="mk-screen" id="mk-screen-draft">
+    <section class="mk-screen" id="mk-screen-draft" hidden>
       <div class="mk-draft-head">
         <span class="mk-draft-title">Changes</span>
         <input class="mk-draft-filter" id="mk-draft-filter" type="text" placeholder="Page" spellcheck="false" autocomplete="off">
@@ -1440,7 +1461,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
       <div class="mk-draft-sect">Recents</div>
       <div class="mk-recents" id="mk-recents"><div class="mk-note">Nothing here yet.</div></div>
     </section>
-    <section class="mk-screen" id="mk-screen-history">
+    <section class="mk-screen" id="mk-screen-history" hidden>
       <div class="mk-sect" id="mk-versions"></div>
       <div class="mk-btns" id="mk-undo"></div>
       <div class="mk-diffselline" id="mk-diffsel"></div>
@@ -2659,6 +2680,9 @@ function draftCounts(d, mode) {
 
 // Diff body: sign, text, line number on the right.
 function draftDiffHtml(d, mode) {
+  if (d.hunksOmitted) {
+    return "<div class='dl2 empty'>Diff text omitted for this row — the current changeset is large. Refresh after clearing the backlog to review it here.</div>";
+  }
   const hunks = mode === "meta" ? asArr(d.metaHunks) : asArr(d.contentHunks);
   const only = draftState.only[d.slug];
   const out = [];
@@ -2921,9 +2945,13 @@ function wireDraft() {
       renderDraft();
       return;
     }
-    if (t.dataset.m && t.dataset.s) {
-      draftState.mode[t.dataset.s] = t.dataset.m;
-      renderDraft();
+    if (t.dataset.m) {
+      // Segmented control: the button carries data-m, the group data-s.
+      const seg = t.closest(".mk-seg");
+      if (seg && seg.dataset.s) {
+        draftState.mode[seg.dataset.s] = t.dataset.m;
+        renderDraft();
+      }
       return;
     }
     const slug = t.dataset.e || t.dataset.x || t.dataset.chip || t.dataset.n || t.dataset.r;
@@ -2939,7 +2967,11 @@ function wireDraft() {
       renderDraft();
       return;
     }
-    // Row click toggles the diff unless a control was hit.
+    // Row click toggles the diff — but never when the click started on a
+    // control: the row's default activation (checkbox toggle) fires its
+    // change event AFTER this handler, and a re-render here would detach
+    // the input before that change reaches us.
+    if (ev.target.closest("input,button,label,a,select,textarea")) return;
     draftState.expanded[slug] = !draftState.expanded[slug];
     renderDraft();
   });
@@ -3500,6 +3532,7 @@ mikiedi_panel_script_b = table.concat({
 "  renderAll();",
 "  renderSettings();",
 "  wireDraft();",
+"  show(screen);",
 "  // Demo notices (fake update prompts + a long lorem ipsum) exercise the",
 "  // banner stack and the \"More\" popup. Deliberately NOT once-marked: every",
 "  // re-render re-queues them so they can be tested repeatedly.",

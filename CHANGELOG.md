@@ -25,11 +25,22 @@
   SilverBullet last published — read from the bridge's own version store,
   **never fetched from Cadet memory** (this is a restore, not a sync).
   Revert and clear both confirm through the standard dialogue.
+- **Large-changeset guard:** on a cold-start corpus (many never-published
+  pages) the panel caps diff text at the first 60 rows A-Z; further rows
+  keep their status, counts and LEDs and show a note in place of the diff,
+  so the list stays complete without an oversized payload.
+- **Draft persistence rules:** a page whose last bridge verdict is a draft
+  state (new / changed / conflict / error) stays in the list until the
+  bridge actually resolves it — a refresh never silently drops an
+  unresolved row; pages dismissed with X stay hidden until their content
+  changes again. A baseline recorded without version content (adopt /
+  no-change publish) reports as changed with an explanatory note instead of
+  a misleading "new".
 - **Recents** section is scaffolded but intentionally blank in 0.6.0.
 - Engine: new `drafts` op (per-page status: changed/new/conflict/error, with
   content and frontmatter diffs computed against the last published
   version), `revert` op, and `clearDrafts` op (dismissal keyed to the local
-  content hash — editing the page again brings the row back). 83/83 tests.
+  content hash — editing the page again brings the row back). 84/84 tests.
 
 ## 0.5.21 — 2026-12-03
 

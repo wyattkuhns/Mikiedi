@@ -13,6 +13,9 @@ import { handleOp, type BridgeDeps, type BridgeResponse } from "../src/ops.ts";
 import { sha256Hex } from "../src/revision.ts";
 import { validatePageContent, splitFrontmatter, parseFrontmatter } from "../src/frontmatter.ts";
 import { validateSlug } from "../src/slugs.ts";
+import { appendJournal } from "../src/journal.ts";
+
+const isoOf = (_d: BridgeDeps) => "2026-11-16T12:00:00.000Z";
 
 const ROOTS: string[] = [];
 let workspace = "";
@@ -350,5 +353,122 @@ describe("validation op and error handling", () => {
     const res = await call(deps(), { op: "adopt", slugs: "all" });
     const statuses = (res as any).result.pages.map((p: any) => p.status);
     expect(statuses).toEqual(["unchanged", "unchanged"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// v0.6 Draft tab: drafts, revert, clearDrafts
+// ---------------------------------------------------------------------------
+
+describe("drafts op", () => {
+  test("published page + new edit returns status changed with content/meta diffs and 5 LEDs", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "draft-a", content: page("draft-a", "Draft A", ["test"], "Original body.") }] });
+    const changed = page("draft-a", "Draft A", ["test"], "Edited body, new line.");
+    const res = await call(d, { op: "drafts", pages: [{ slug: "draft-a", content: changed }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("changed");
+    expect(p.adds).toBeGreaterThan(0);
+    expect(Array.isArray(p.contentHunks)).toBe(true);
+    expect(p.led).toHaveLength(5);
+    expect(p.hasMeta).toBe(true);
+    expect(p.baselineAt).toBe("2026-11-16T12:00:00.000Z");
+  });
+
+  test("unchanged content reports unchanged", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "draft-b", content: page("draft-b", "Draft B") }] });
+    const res = await call(d, { op: "drafts", pages: [{ slug: "draft-b", content: page("draft-b", "Draft B") }] });
+    expect((res as any).result.pages[0].status).toBe("unchanged");
+  });
+
+  test("never-published page reports new with all-add diff", async () => {
+    const d = deps();
+    const res = await call(d, { op: "drafts", pages: [{ slug: "draft-new", content: page("draft-new", "New") }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("new");
+    expect(p.adds).toBeGreaterThan(0);
+    expect(p.dels).toBe(0);
+  });
+
+  test("conflict beats changed", async () => {
+    const d = deps();
+    // Publish once (baseline), change the canonical page out-of-band, then a
+    // second publish attempt records the conflict and is refused.
+    await call(d, { op: "publish", pages: [{ slug: "draft-c", content: page("draft-c", "Draft C") }] });
+    writeFileSync(join(conceptsDir(), "draft-c.md"), page("draft-c", "Draft C", ["test"], "Cadet edited this."));
+    await call(d, { op: "publish", pages: [{ slug: "draft-c", content: page("draft-c", "Draft C", ["test"], "Editor edited this.") }] });
+    const res = await call(d, { op: "drafts", pages: [{ slug: "draft-c", content: page("draft-c", "Draft C", ["test"], "Editor edited this.") }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("conflict");
+  });
+
+  test("last journal error marks the error chip", async () => {
+    const d = deps();
+    appendJournal(d.dataDir, { at: isoOf(d), op: "publish", slug: "draft-err", outcome: "error", detail: "demo failure" });
+    const res = await call(d, { op: "drafts", pages: [{ slug: "draft-err", content: page("draft-err", "E") }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("error");
+    expect(p.detail).toMatch(/demo failure/);
+  });
+
+  test("clearDrafts hides the row while content is unchanged, returns after an edit", async () => {
+    const d = deps();
+    const original = page("draft-d", "Draft D", ["test"], "Keep me.");
+    const res = await call(d, { op: "clearDrafts", pages: [{ slug: "draft-d", content: original }] });
+    expect((res as any).result.pages[0].status).toBe("dismissed");
+    const after = await call(d, { op: "drafts", pages: [{ slug: "draft-d", content: original }] });
+    expect((after as any).result.pages[0].status).toBe("dismissed");
+    const edited = await call(d, { op: "drafts", pages: [{ slug: "draft-d", content: page("draft-d", "Draft D", ["test"], "Edited now.") }] });
+    expect((edited as any).result.pages[0].status).not.toBe("dismissed");
+    // Nothing was written by the dismissal.
+    expect(existsSync(join(conceptsDir(), "draft-d.md"))).toBe(false);
+  });
+
+  test("frontmatter-only change keeps content diff empty and meta diff populated", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "draft-meta", content: page("draft-meta", "Meta", ["old"], "Body.") }] });
+    const changedMeta = page("draft-meta", "Meta", ["new-tag"], "Body.");
+    const res = await call(d, { op: "drafts", pages: [{ slug: "draft-meta", content: changedMeta }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("changed");
+    expect(p.hasMeta).toBe(true);
+    let metaChanges = 0;
+    let contentChanges = 0;
+    for (const h of p.metaHunks) for (const l of h.lines) if (l.type === "add" || l.type === "del") metaChanges++;
+    for (const h of p.contentHunks) for (const l of h.lines) if (l.type === "add" || l.type === "del") contentChanges++;
+    expect(metaChanges).toBeGreaterThan(0);
+    expect(contentChanges).toBe(0);
+  });
+});
+
+describe("revert op", () => {
+  test("returns the last published content and nothing more", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "rev-a", content: page("rev-a", "Rev A", ["test"], "V1 body.") }] });
+    const res = await call(d, { op: "revert", slugs: ["rev-a"] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("reverted");
+    expect(p.content).toBe(page("rev-a", "Rev A", ["test"], "V1 body."));
+  });
+
+  test("unknown slug errors cleanly", async () => {
+    const d = deps();
+    const res = await call(d, { op: "revert", slugs: ["rev-none"] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("error");
+    expect(p.issues[0]).toMatch(/no published version/);
+  });
+});
+
+describe("drafts op: baseline without version content", () => {
+  test("adopted-but-unchanged page reports changed with a no-diff note", async () => {
+    const d = deps();
+    writeFileSync(join(conceptsDir(), "draft-e.md"), page("draft-e", "E"));
+    await call(d, { op: "adopt", slugs: ["draft-e"] });
+    const res = await call(d, { op: "drafts", pages: [{ slug: "draft-e", content: page("draft-e", "E") }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("changed");
+    expect(p.detail).toMatch(/no baseline copy/);
   });
 });

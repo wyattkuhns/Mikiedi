@@ -52,6 +52,15 @@ export interface BridgeState {
    */
   undoStacks: Record<string, Array<{ hash: string | null; ts: string; op: string }>>;
   redoStacks: Record<string, Array<{ hash: string | null; ts: string; op: string }>>;
+  /**
+   * v0.6 Draft tab: pages the user cleared from the Changes list. Keyed by
+   * slug, holding the SHA-256 of the local content AT DISMISSAL TIME. The
+   * drafts op filters a page out while its local content still hashes to the
+   * stored value; the moment the user edits the page again the hashes part
+   * ways and the draft reappears. Nothing is published, adopted or written
+   * by a dismissal — it only hides the row.
+   */
+  dismissedDrafts: Record<string, { at: string; hash: string }>;
 }
 
 export function emptyState(): BridgeState {
@@ -66,6 +75,7 @@ export function emptyState(): BridgeState {
     recentPublishes: {},
     undoStacks: {},
     redoStacks: {},
+    dismissedDrafts: {},
   };
 }
 
@@ -85,6 +95,7 @@ export function loadState(dataDir: string): BridgeState {
         recentPublishes: parsed.recentPublishes ?? {},
         undoStacks: parsed.undoStacks ?? {},
         redoStacks: parsed.redoStacks ?? {},
+        dismissedDrafts: parsed.dismissedDrafts ?? {},
       };
     }
   } catch {

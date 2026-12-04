@@ -20,7 +20,7 @@
  */
 import { readFileSync, unlinkSync } from "node:fs";
 import { loadConfig, type ResolvedConfig } from "./config.ts";
-import { validatePageContent } from "./frontmatter.ts";
+import { validatePageContent, splitFrontmatter } from "./frontmatter.ts";
 import { appendJournal, readJournalTail, type JournalEntry } from "./journal.ts";
 import { sha256Hex, shortHash } from "./revision.ts";
 import { runRebuildIndex, type RefreshResult } from "./refresh.ts";
@@ -1065,6 +1065,205 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
           hunks: diffContents(a.text, b.text, context),
         },
       };
+    }
+
+    case "drafts": {
+      // v0.6 Draft tab data. The SB side selects candidate pages (mtime past
+      // the baseline, no baseline yet, or conflicted) and sends their full
+      // local content; the bridge answers with a per-page status plus the
+      // last-published→local diffs, content and frontmatter separated. The
+      // baseline comes from the bridge's own version store (the content this
+      // space last published) — nothing is fetched from Cadet memory here.
+      const list = Array.isArray(payload.pages) ? (payload.pages as Record<string, unknown>[]) : [];
+      const MAX_PAGES = 200;
+      const MAX_DIFF_LINES = 500;
+      // One journal read for the whole batch: the latest outcome per slug
+      // backs the error chip ("sent back to drafts" after a failed op).
+      const journalTail = readJournalTail(deps.dataDir, 2000);
+      const lastOutcome = new Map<string, string>();
+      const lastDetail = new Map<string, string>();
+      for (const e of journalTail) {
+        if (!e.slug) continue;
+        lastOutcome.set(e.slug, e.outcome);
+        lastDetail.set(e.slug, e.detail ?? "");
+      }
+      const capHunks = (hunks: DiffHunk[], max: number): { hunks: DiffHunk[]; truncated: boolean } => {
+        let count = 0;
+        let truncated = false;
+        const out: DiffHunk[] = [];
+        for (const h of hunks) {
+          if (count >= max) { truncated = true; break; }
+          const room = max - count;
+          if (h.lines.length <= room) { out.push(h); count += h.lines.length; } else {
+            out.push({ aStart: h.aStart, bStart: h.bStart, lines: h.lines.slice(0, room) });
+            count = max;
+            truncated = true;
+          }
+        }
+        return { hunks: out, truncated };
+      };
+      // Five-band change map for the LED strip. Adds land by their position
+      // in the new body, deletions by their position in the old one — the
+      // document fractions line up closely enough for a 5-light summary.
+      const ledBands = (hunks: DiffHunk[], oldLines: number, newLines: number): string[] => {
+        const counts = [0, 0, 0, 0, 0].map(() => ({ add: 0, del: 0 }));
+        const bandOf = (line: number | undefined, total: number): number => {
+          if (!line || total <= 0) return 0;
+          const idx = Math.min(4, Math.max(0, Math.floor(((line - 1) / total) * 5)));
+          return idx;
+        };
+        for (const h of hunks) {
+          for (const l of h.lines) {
+            if (l.type === "add") counts[bandOf(l.b, newLines)].add++;
+            else if (l.type === "del") counts[bandOf(l.a, oldLines)].del++;
+          }
+        }
+        return counts.map((c) => {
+          if (c.add > 0 && c.del > 0) return c.add >= c.del ? "add" : "del";
+          if (c.add > 0) return "add";
+          if (c.del > 0) return "del";
+          return "none";
+        });
+      };
+      // v0.6.1 hardening: a huge corpus of never-published pages can make the
+      // panel payload enormous (every diff embedded in the iframe srcdoc) —
+      // heavy enough to OOM a renderer. Rows past the cap keep their status,
+      // counts and LEDs but lose their hunk text; the panel shows a note in
+      // place of the diff. The Lua side sorts candidates A-Z first, so the
+      // capped-out rows are deterministic and sort to the end of the list.
+      const MAX_DRAFT_ROWS = 60;
+      const rawPages = list.slice(0, MAX_PAGES).map((raw) => {
+        const slug = String(raw?.slug ?? "");
+        const content = typeof raw?.content === "string" ? raw.content : null;
+        const slugProblem = slugError(slug);
+        if (slugProblem || content === null) {
+          return { slug, status: "error", detail: slugProblem?.issues?.[0] ?? "page content missing from the request" };
+        }
+        // Dismissed (cleared) rows stay hidden while the content is unchanged.
+        const dismissed = state.dismissedDrafts[slug];
+        if (dismissed && dismissed.hash === sha256Hex(content)) {
+          return { slug, status: "dismissed", dismissedAt: dismissed.at };
+        }
+        // Baseline: the last state this space PUBLISHED, straight from the
+        // version store. Not Cadet's copy — Revert and the diff both read
+        // only what SilverBullet itself has already published.
+        const idx = readVersionIndex(deps.dataDir, slug);
+        const pubEntry = [...idx].reverse().find((e) => e.op === "publish" && e.hash !== null && e.file);
+        const baseline = pubEntry ? readVersionContent(deps.dataDir, slug, pubEntry) : null;
+        const baselineAt = pubEntry?.ts ?? state.baselines[slug]?.at ?? null;
+
+        let status: string;
+        let detail: string | undefined;
+        if (state.conflicts[slug]) {
+          status = "conflict";
+          detail = "Cadet's copy and this space's copy both changed — resolve from the Conflicts tab";
+        } else if (lastOutcome.get(slug) === "error") {
+          status = "error";
+          detail = lastDetail.get(slug) || "the last operation on this page failed";
+        } else if (baseline === null) {
+          if (pubEntry) {
+            // A baseline exists but its content was pruned from the version store.
+            status = "changed";
+            detail = "The published baseline content has been pruned, so no diff is available; publishing stays guarded by the recorded baseline hash.";
+          } else if (state.baselines[slug]) {
+            // Baseline recorded (adopt / unchanged publish) but no version
+            // content was ever stored: there is nothing to diff against.
+            status = "changed";
+            detail = "The last publish recorded no content change, so there is no baseline copy to diff against — the diff below shows the whole page as new.";
+          } else {
+            status = "new";
+          }
+        } else if (baseline === content) {
+          return { slug, status: "unchanged", baselineAt };
+        } else {
+          status = "changed";
+        }
+
+        const localSplit = splitFrontmatter(content);
+        const baseSplit = baseline === null ? null : splitFrontmatter(baseline);
+        const oldBody = baseSplit ? baseSplit.body : "";
+        const newBody = localSplit.body;
+        const oldFm = baseSplit?.frontmatterLines?.join("\n") ?? "";
+        const newFm = localSplit.frontmatterLines?.join("\n") ?? "";
+        const hasMeta = Boolean(localSplit.frontmatterLines) || Boolean(baseSplit?.frontmatterLines);
+        const c = capHunks(diffContents(oldBody, newBody, 2), MAX_DIFF_LINES);
+        const m = capHunks(diffContents(oldFm, newFm, 2), MAX_DIFF_LINES);
+        let adds = 0;
+        let dels = 0;
+        for (const h of c.hunks) for (const l of h.lines) {
+          if (l.type === "add") adds++;
+          else if (l.type === "del") dels++;
+        }
+        return {
+          slug,
+          status,
+          ...(detail ? { detail } : {}),
+          ...(baselineAt ? { baselineAt } : {}),
+          adds,
+          dels,
+          net: adds - dels,
+          contentHunks: c.hunks,
+          metaHunks: m.hunks,
+          contentTruncated: c.truncated,
+          metaTruncated: m.truncated,
+          hasMeta,
+          led: ledBands(c.hunks, oldBody.split("\n").length, newBody.split("\n").length),
+        };
+      });
+      const capped = rawPages.map((p, i) =>
+        i >= MAX_DRAFT_ROWS && ((p as Record<string, unknown>).contentHunks as DiffHunk[] | undefined)?.length
+          ? { ...p, contentHunks: [], metaHunks: [], hunksOmitted: true }
+          : p,
+      );
+      return { ok: true, op: "drafts", result: { pages: capped, truncatedRequest: list.length > MAX_PAGES, diffsCapped: rawPages.length > MAX_DRAFT_ROWS } };
+    }
+
+    case "revert": {
+      // v0.6 Draft tab Revert. Returns the last content this space published
+      // so the SB library can write it back over the local copy. This is a
+      // restore of what SilverBullet already published, NOT a pull from
+      // Cadet memory — no Cadet page is read here.
+      const slugs = Array.isArray(payload.slugs) ? payload.slugs.map((s) => String(s)) : [];
+      const pages = slugs.map((slug) => {
+        const slugProblem = slugError(slug);
+        if (slugProblem) return { slug, status: "error", issues: slugProblem.issues };
+        const idx = readVersionIndex(deps.dataDir, slug);
+        const entry = [...idx].reverse().find((e) => e.op === "publish" && e.hash !== null && e.file);
+        if (!entry) return { slug, status: "error", issues: ["no published version recorded to revert to"] };
+        const content = readVersionContent(deps.dataDir, slug, entry);
+        if (content === null) return { slug, status: "error", issues: ["the published version content is pruned or unreadable"] };
+        appendJournal(deps.dataDir, {
+          at: iso(deps),
+          op: "revert",
+          slug,
+          outcome: "ok",
+          detail: "local copy returned to the last published version (" + shortHash(entry.hash) + " from " + entry.ts + ")",
+        });
+        return { slug, status: "reverted", content, at: entry.ts };
+      });
+      return { ok: true, op: "revert", result: { pages } };
+    }
+
+    case "clearDrafts": {
+      // v0.6 Draft tab clear/remove (X). Hides the row until the page's local
+      // content changes again; writes nothing and adopts nothing.
+      const list = Array.isArray(payload.pages) ? (payload.pages as Record<string, unknown>[]) : [];
+      const pages = list.map((raw) => {
+        const slug = String(raw?.slug ?? "");
+        const content = typeof raw?.content === "string" ? raw.content : null;
+        if (!slug || content === null) return { slug, status: "error", issues: ["missing slug or content"] };
+        state.dismissedDrafts[slug] = { at: iso(deps), hash: sha256Hex(content) };
+        appendJournal(deps.dataDir, {
+          at: iso(deps),
+          op: "clearDrafts",
+          slug,
+          outcome: "ok",
+          detail: "draft row hidden until the page changes again",
+        });
+        return { slug, status: "dismissed" };
+      });
+      if (pages.some((p) => p.status === "dismissed")) saveState(deps.dataDir, state);
+      return { ok: true, op: "clearDrafts", result: { pages } };
     }
 
     case "undo": {

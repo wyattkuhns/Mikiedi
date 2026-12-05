@@ -457,18 +457,76 @@ describe("revert op", () => {
     const res = await call(d, { op: "revert", slugs: ["rev-none"] });
     const p = (res as any).result.pages[0];
     expect(p.status).toBe("error");
-    expect(p.issues[0]).toMatch(/no published version/);
+    expect(p.issues[0]).toMatch(/nothing on file to revert to/);
+  });
+
+  test("never-published adopted page reverts to its recorded baseline (recovered from Cadet)", async () => {
+    const d = deps();
+    writeFileSync(join(conceptsDir(), "rev-b.md"), page("rev-b", "B", ["test"], "On-file body."));
+    await call(d, { op: "adopt", slugs: ["rev-b"] });
+    const res = await call(d, { op: "revert", slugs: ["rev-b"] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("reverted");
+    expect(p.content).toBe(page("rev-b", "B", ["test"], "On-file body."));
+  });
+
+  test("never-published page with drifted Cadet copy refuses instead of pulling", async () => {
+    const d = deps();
+    writeFileSync(join(conceptsDir(), "rev-c.md"), page("rev-c", "C", ["test"], "Old body."));
+    await call(d, { op: "adopt", slugs: ["rev-c"] });
+    // Cadet's copy moves after the adopt: no longer the on-file state.
+    writeFileSync(join(conceptsDir(), "rev-c.md"), page("rev-c", "C", ["test"], "Moved body."));
+    const res = await call(d, { op: "revert", slugs: ["rev-c"] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("error");
+    expect(p.issues[0]).toMatch(/moved since the recorded baseline/);
   });
 });
 
 describe("drafts op: baseline without version content", () => {
-  test("adopted-but-unchanged page reports changed with a no-diff note", async () => {
+  test("adopted-but-unchanged page recovers its baseline from Cadet and reports unchanged", async () => {
     const d = deps();
     writeFileSync(join(conceptsDir(), "draft-e.md"), page("draft-e", "E"));
     await call(d, { op: "adopt", slugs: ["draft-e"] });
     const res = await call(d, { op: "drafts", pages: [{ slug: "draft-e", content: page("draft-e", "E") }] });
     const p = (res as any).result.pages[0];
+    expect(p.status).toBe("unchanged");
+    expect((res as any).result.implicitAdopt).toBeFalsy();
+  });
+
+  test("never-published matching page reports unchanged and records the implicit baseline", async () => {
+    const d = deps();
+    writeFileSync(join(conceptsDir(), "draft-f.md"), page("draft-f", "F"));
+    const res = await call(d, { op: "drafts", pages: [{ slug: "draft-f", content: page("draft-f", "F") }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("unchanged");
+    expect((res as any).result.implicitAdopt).toBe(true);
+    // The recorded baseline means publish no longer raises adopt-required.
+    const st = await call(d, { op: "status" });
+    expect((st as any).result).toBeTruthy();
+    // And the page is NOT re-listed as new/changed on a later round.
+    const res2 = await call(d, { op: "drafts", pages: [{ slug: "draft-f", content: page("draft-f", "F") }] });
+    expect((res2 as any).result.pages[0].status).toBe("unchanged");
+    expect((res2 as any).result.implicitAdopt).toBe(false);
+  });
+
+  test("never-published edited page diffs against Cadet's copy as changed", async () => {
+    const d = deps();
+    writeFileSync(join(conceptsDir(), "draft-g.md"), page("draft-g", "G", ["test"], "Original body."));
+    const edited = page("draft-g", "G", ["test"], "Edited body.");
+    const res = await call(d, { op: "drafts", pages: [{ slug: "draft-g", content: edited }] });
+    const p = (res as any).result.pages[0];
     expect(p.status).toBe("changed");
-    expect(p.detail).toMatch(/no baseline copy/);
+    expect(p.adds).toBeGreaterThan(0);
+    expect(p.dels).toBeGreaterThan(0);
+    // No baseline recorded: publishing stays guarded by adopt-required.
+    expect((res as any).result.implicitAdopt).toBe(false);
+  });
+
+  test("page unknown to Cadet with no baseline reports new", async () => {
+    const d = deps();
+    const res = await call(d, { op: "drafts", pages: [{ slug: "draft-h", content: page("draft-h", "H") }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("new");
   });
 });

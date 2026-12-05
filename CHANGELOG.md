@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.6.1 — 2026-12-04
+
+- **Draft tab rebuilt around three versions per page (Wyatt's re-explanation
+  of purpose):** what Cadet actually has, what SilverBullet has on file as
+  the Cadet state (the baseline), and the draft (the edited SB copy). The
+  Changes list now shows ONLY pages whose draft differs from the baseline —
+  a freshly synced space lists nothing until a page is actually edited. A
+  never-published page whose copy matches Cadet's records its baseline
+  implicitly on the first panel refresh (same bookkeeping as "Adopt Cadet
+  state"), so the whole memory corpus no longer shows as [new].
+- **Revert follows the same law:** restores the version SilverBullet has on
+  file — last published content from the version store, or (for a
+  never-published page) the recorded baseline recovered byte-for-byte from
+  the synced copy when its hash still matches. If Cadet's copy has moved
+  since the baseline, revert refuses instead of silently pulling.
+- **Draft tab spacing tightened** (changes line, show/pager row,
+  revert/publish row, Recents heading), row action buttons pulled together
+  into a compact right-aligned group, LED map compacted into a small
+  rounded rectangle of vertical LEDs, Filter label added before the search
+  box, clickable chips gained a right arrow, expand/collapse-all use real
+  chevron icons, collapsed rows point right, and "Publish (N)" hides the
+  count when nothing is selected.
+- **The draft window grows and scrolls:** the panel body scrolls as one
+  document, so "show 50 items" is actually viewable; when the Changes list
+  runs past the visible bottom, a copy of the show/pager row appears above
+  the Select all row.
+- Engine: `drafts` answers `unchanged` for baseline-matching pages and
+  reports `implicitAdopt`; `revert` falls back to the recorded baseline
+  with a drift guard. 89 tests green.
+
 ## 0.6.0 — 2026-12-03
 
 - **The Draft tab: Mikiedi's first full user interface, replacing the

@@ -101,7 +101,7 @@ function withMutex<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-const PLUGIN_VERSION = "0.5.16";
+const PLUGIN_VERSION = "0.6.1";
 
 function iso(deps: BridgeDeps): string {
   return (deps.now ?? (() => new Date()))().toISOString();
@@ -1069,11 +1069,14 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
 
     case "drafts": {
       // v0.6 Draft tab data. The SB side selects candidate pages (mtime past
-      // the baseline, no baseline yet, or conflicted) and sends their full
-      // local content; the bridge answers with a per-page status plus the
-      // last-published→local diffs, content and frontmatter separated. The
-      // baseline comes from the bridge's own version store (the content this
-      // space last published) — nothing is fetched from Cadet memory here.
+      // the last check, no fingerprint cache entry yet, standing chips) and
+      // sends their full local content; the bridge answers with a per-page
+      // status plus the baseline→draft diffs, content and frontmatter
+      // separated. Three versions per page (v0.6.1): what Cadet actually
+      // has (its live memory copy), what this space has on file as the
+      // Cadet state (the baseline: last published content, else the synced
+      // Cadet copy), and the draft (the edited local copy). Only pages
+      // whose draft differs from the baseline belong in the list.
       const list = Array.isArray(payload.pages) ? (payload.pages as Record<string, unknown>[]) : [];
       const MAX_PAGES = 200;
       const MAX_DIFF_LINES = 500;
@@ -1132,6 +1135,8 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
       // place of the diff. The Lua side sorts candidates A-Z first, so the
       // capped-out rows are deterministic and sort to the end of the list.
       const MAX_DRAFT_ROWS = 60;
+      const now = iso(deps);
+      let implicitAdopt = false;
       const rawPages = list.slice(0, MAX_PAGES).map((raw) => {
         const slug = String(raw?.slug ?? "");
         const content = typeof raw?.content === "string" ? raw.content : null;
@@ -1144,13 +1149,43 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
         if (dismissed && dismissed.hash === sha256Hex(content)) {
           return { slug, status: "dismissed", dismissedAt: dismissed.at };
         }
-        // Baseline: the last state this space PUBLISHED, straight from the
-        // version store. Not Cadet's copy — Revert and the diff both read
-        // only what SilverBullet itself has already published.
+        // Baseline (v0.6.1 three-version model): what this space has on file
+        // as the Cadet state. Priority: the content this space last
+        // PUBLISHED (version store) → the recorded baseline's content
+        // recovered from Cadet when the hash still matches → Cadet's live
+        // copy for a page never published from here. Cadet memory is read
+        // only to establish the baseline; it never overrides the draft.
         const idx = readVersionIndex(deps.dataDir, slug);
         const pubEntry = [...idx].reverse().find((e) => e.op === "publish" && e.hash !== null && e.file);
-        const baseline = pubEntry ? readVersionContent(deps.dataDir, slug, pubEntry) : null;
-        const baselineAt = pubEntry?.ts ?? state.baselines[slug]?.at ?? null;
+        const rec = state.baselines[slug];
+        let baseline = pubEntry ? readVersionContent(deps.dataDir, slug, pubEntry) : null;
+        let baselineSource: string | null = baseline !== null ? "published" : null;
+        let prunedBaseline = false;
+        if (baseline === null) {
+          const cadetContent = readBridgePage(deps.workspaceDir, deps.config.conceptsDir, slug);
+          const cadetHash = cadetContent === null ? null : sha256Hex(cadetContent);
+          if (rec && cadetHash !== null && cadetHash === rec.hash) {
+            // The recorded baseline's content was pruned from the version
+            // store, but Cadet's copy still matches the recorded hash
+            // byte-for-byte: recover the exact baseline content from it.
+            baseline = cadetContent;
+            baselineSource = "published";
+          } else if (cadetContent !== null) {
+            // Never published from this space: the baseline is Cadet's copy.
+            // When the local draft matches it exactly, record the implicit
+            // baseline (the same bookkeeping the adopt command does) so the
+            // page drops out of the list and publish stops asking to adopt.
+            baseline = cadetContent;
+            baselineSource = "cadet";
+            if (!rec && content === cadetContent) {
+              state.baselines[slug] = { hash: cadetHash!, at: now };
+              implicitAdopt = true;
+            }
+          } else if (rec && pubEntry) {
+            prunedBaseline = true;
+          }
+        }
+        const baselineAt = pubEntry?.ts ?? rec?.at ?? null;
 
         let status: string;
         let detail: string | undefined;
@@ -1161,22 +1196,21 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
           status = "error";
           detail = lastDetail.get(slug) || "the last operation on this page failed";
         } else if (baseline === null) {
-          if (pubEntry) {
-            // A baseline exists but its content was pruned from the version store.
+          if (prunedBaseline) {
             status = "changed";
             detail = "The published baseline content has been pruned, so no diff is available; publishing stays guarded by the recorded baseline hash.";
-          } else if (state.baselines[slug]) {
-            // Baseline recorded (adopt / unchanged publish) but no version
-            // content was ever stored: there is nothing to diff against.
-            status = "changed";
-            detail = "The last publish recorded no content change, so there is no baseline copy to diff against — the diff below shows the whole page as new.";
           } else {
+            // Exists in neither Cadet memory nor any publish record: a page
+            // this space created on its own. The whole page is the change.
             status = "new";
           }
         } else if (baseline === content) {
           return { slug, status: "unchanged", baselineAt };
         } else {
           status = "changed";
+          if (baselineSource === "cadet" && rec) {
+            detail = "Cadet's copy moved since the recorded baseline — the diff below is against Cadet's current copy; publishing may raise a conflict.";
+          }
         }
 
         const localSplit = splitFrontmatter(content);
@@ -1215,31 +1249,58 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
           ? { ...p, contentHunks: [], metaHunks: [], hunksOmitted: true }
           : p,
       );
-      return { ok: true, op: "drafts", result: { pages: capped, truncatedRequest: list.length > MAX_PAGES, diffsCapped: rawPages.length > MAX_DRAFT_ROWS } };
+      // Implicit adopts (never-published pages whose draft matches Cadet's
+      // copy exactly) mutate state — persist them with the drafts round.
+      if (implicitAdopt) saveState(deps.dataDir, state);
+      return { ok: true, op: "drafts", result: { pages: capped, truncatedRequest: list.length > MAX_PAGES, diffsCapped: rawPages.length > MAX_DRAFT_ROWS, implicitAdopt } };
     }
 
     case "revert": {
-      // v0.6 Draft tab Revert. Returns the last content this space published
-      // so the SB library can write it back over the local copy. This is a
-      // restore of what SilverBullet already published, NOT a pull from
-      // Cadet memory — no Cadet page is read here.
+      // v0.6.1 Draft tab Revert: restore what SilverBullet has on file as
+      // the Cadet state. First choice is the content this space last
+      // published (version store); for a page never published from here,
+      // the pre-edit state only exists as the page's synced copy on the
+      // Cadet side — restoring those exact bytes is still a restore of the
+      // on-file state, never a sync round-trip and never a write to Cadet.
+      // If Cadet has moved since the recorded baseline, refuse: reverting
+      // to a copy SilverBullet never had would be a silent pull.
       const slugs = Array.isArray(payload.slugs) ? payload.slugs.map((s) => String(s)) : [];
       const pages = slugs.map((slug) => {
         const slugProblem = slugError(slug);
         if (slugProblem) return { slug, status: "error", issues: slugProblem.issues };
         const idx = readVersionIndex(deps.dataDir, slug);
         const entry = [...idx].reverse().find((e) => e.op === "publish" && e.hash !== null && e.file);
-        if (!entry) return { slug, status: "error", issues: ["no published version recorded to revert to"] };
-        const content = readVersionContent(deps.dataDir, slug, entry);
-        if (content === null) return { slug, status: "error", issues: ["the published version content is pruned or unreadable"] };
-        appendJournal(deps.dataDir, {
-          at: iso(deps),
-          op: "revert",
+        if (entry) {
+          const content = readVersionContent(deps.dataDir, slug, entry);
+          if (content === null) return { slug, status: "error", issues: ["the published version content is pruned or unreadable"] };
+          appendJournal(deps.dataDir, {
+            at: iso(deps),
+            op: "revert",
+            slug,
+            outcome: "ok",
+            detail: "local copy returned to the last published version (" + shortHash(entry.hash) + " from " + entry.ts + ")",
+          });
+          return { slug, status: "reverted", content, at: entry.ts };
+        }
+        const rec = state.baselines[slug];
+        const cadet = readBridgePage(deps.workspaceDir, deps.config.conceptsDir, slug);
+        if (cadet !== null && rec && sha256Hex(cadet) === rec.hash) {
+          appendJournal(deps.dataDir, {
+            at: iso(deps),
+            op: "revert",
+            slug,
+            outcome: "ok",
+            detail: "local copy returned to the on-file state (never published from this space; restored the recorded baseline byte-for-byte)",
+          });
+          return { slug, status: "reverted", content: cadet };
+        }
+        return {
           slug,
-          outcome: "ok",
-          detail: "local copy returned to the last published version (" + shortHash(entry.hash) + " from " + entry.ts + ")",
-        });
-        return { slug, status: "reverted", content, at: entry.ts };
+          status: "error",
+          issues: [rec
+            ? "Cadet's copy has moved since the recorded baseline — resolve from the Conflicts tab or re-adopt before reverting"
+            : "nothing on file to revert to (never published, no recorded baseline)"],
+        };
       });
       return { ok: true, op: "revert", result: { pages } };
     }

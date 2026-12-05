@@ -776,7 +776,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.6.0"
+local MIKIEDI_VERSION = "0.6.1"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -855,10 +855,12 @@ mikiedi.panel_payload = function()
     bridge_version = sResp.result.version
   end
 
-  -- v0.6 Draft tab: pages changed but not yet published. The candidate
-  -- shortlist runs here (mtime/fingerprint cache + no-baseline + conflicts);
-  -- the bridge then verifies every candidate EXACTLY against the last
-  -- published version from its own store and returns status + diffs.
+  -- v0.6 Draft tab: pages whose draft differs from the version the bridge
+  -- has on file as the Cadet state (three-version model, v0.6.1). The
+  -- candidate shortlist runs here (mtime/fingerprint cache + standing
+  -- chips); the bridge verifies every candidate EXACTLY against the
+  -- baseline (last published content, else the synced Cadet copy) and
+  -- answers "unchanged" for pages that match, which drops them out.
   -- Pages with a live conflict or error chip are re-sent every refresh
   -- (mikiedi._draft_chips) so their chip survives unchanged content until
   -- the underlying problem clears or the user clears the row.
@@ -1189,8 +1191,15 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-errdot[hidden] { display: none; }
 .mk-top-actions { display: flex; align-items: center; gap: 2px; }
 
-.mk-body { flex: 1 1 auto; overflow: hidden; display: flex; flex-direction: column; padding: 8px 8px 8px; min-height: 0; }
+.mk-body { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; padding: 8px 8px 8px; min-height: 0; }
 .mk-screen { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; overflow-y: auto; background: var(--root-background-color, #fff); border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-lg, 10px); padding: 10px 12px; }
+/* Draft screen grows with its content: the panel body scrolls, so "show 50
+   items" is actually viewable — the Changes box is as large as it needs. */
+#mk-screen-draft { flex: 0 0 auto; overflow: visible; }
+.mk-body::-webkit-scrollbar { width: 12px; background: transparent; }
+.mk-body::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--subtle-color, #999) 40%, transparent); border-radius: 6px; border: 3px solid transparent; background-clip: padding-box; }
+.mk-body::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--subtle-color, #999) 60%, transparent); background-clip: padding-box; }
+.mk-body::-webkit-scrollbar-track { background: transparent; }
 .mk-screen[hidden] { display: none; }
 /* Scrollbars sit INSIDE the rounded corner box, so the default opaque
    track + arrow buttons square off the right corners. Restyle them: hide
@@ -1301,8 +1310,9 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-diff .hdr { color: var(--tone-info, var(--subtle-color)); padding: 1px 6px; border-top: 1px solid var(--panel-border-color, rgba(128,128,128,.15)); background: var(--subtle-background-color); }
 
 /* --- v0.6 Draft tab -------------------------------------------------------- */
-.mk-draft-head { display: flex; align-items: center; justify-content: space-between; margin: 2px 0 6px; }
+.mk-draft-head { display: flex; align-items: center; justify-content: space-between; margin: 2px 0 2px; }
 .mk-draft-title { font-weight: 600; font-size: 14px; color: var(--root-color, inherit); }
+.mk-draft-filterlabel { color: var(--subtle-color, #777); font-size: 12px; flex: 0 0 auto; }
 .mk-draft-filter { width: 150px; height: 24px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); background: var(--root-background-color, #fff); color: var(--root-color, inherit); border-radius: var(--ui-radius-lg, 6px); padding: 0 8px; font-size: 12px; font-family: inherit; }
 .mk-draft-filter:focus { outline: none; border-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); }
 .mk-draft-filter::placeholder { color: var(--meta-subtle-color, var(--subtle-color, #999)); }
@@ -1316,15 +1326,19 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-draft-name { flex: 1 1 auto; font-size: 12.5px; color: var(--root-color, inherit); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mk-draft-name:hover { text-decoration: underline; text-decoration-color: var(--subtle-color, #999); }
 .mk-draft-selinfo { color: var(--meta-color, #999); font-size: 11px; }
-.mk-chip { font-size: 10px; font-weight: 600; border-radius: var(--ui-radius-pill, 999px); padding: 1px 7px; cursor: pointer; flex: 0 0 auto; border: 1px solid transparent; }
+.mk-chip { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; border-radius: var(--ui-radius-pill, 999px); padding: 1px 7px; cursor: pointer; flex: 0 0 auto; border: 1px solid transparent; }
 .mk-chip.conflict { background: color-mix(in srgb, var(--mk-warn, #FFD800) 22%, transparent); color: var(--root-color, inherit); border-color: color-mix(in srgb, var(--mk-warn, #FFD800) 55%, transparent); }
 .mk-chip.error { background: color-mix(in srgb, var(--mk-crit, #FF0000) 12%, transparent); color: var(--mk-crit, #FF0000); border-color: color-mix(in srgb, var(--mk-crit, #FF0000) 40%, transparent); }
 .mk-chip.new { background: color-mix(in srgb, var(--tone-info, #0059b8) 14%, transparent); color: var(--tone-info, var(--tone-accent, #0059b8)); border-color: color-mix(in srgb, var(--tone-info, #0059b8) 30%, transparent); }
-.mk-leds { display: flex; gap: 2px; flex: 0 0 auto; align-items: center; }
-.mk-led { width: 11px; height: 5px; border-radius: 2px; background: var(--subtle-background-color, rgba(128,128,128,.25)); }
+.mk-chip svg { width: 9px; height: 9px; flex: 0 0 auto; }
+.mk-draft-tail { display: inline-flex; align-items: center; gap: 0; flex: 0 0 auto; }
+.mk-draft-row .mk-icon { width: 18px; height: 20px; }
+.mk-ledbox { display: inline-flex; flex-direction: column; justify-content: center; gap: 2px; flex: 0 0 auto; padding: 2px 4px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-pill, 999px); background: var(--subtle-background-color, rgba(128,128,128,.05)); }
+.mk-led { width: 12px; height: 2px; border-radius: 1px; background: rgba(128,128,128,.28); }
 .mk-led.add { background: var(--tone-success, #1a7f37); }
 .mk-led.del { background: var(--mk-crit, #FF0000); }
-.mk-mini { background: none; border: none; color: var(--subtle-color, #777); font-family: inherit; font-size: 11px; cursor: pointer; padding: 2px 6px; border-radius: 4px; flex: 0 0 auto; }
+.mk-mini { display: inline-flex; align-items: center; gap: 4px; background: none; border: none; color: var(--subtle-color, #777); font-family: inherit; font-size: 11px; cursor: pointer; padding: 2px 6px; border-radius: 4px; flex: 0 0 auto; }
+.mk-mini svg { width: 11px; height: 11px; }
 .mk-mini:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); }
 .mk-xbtn { color: var(--subtle-color, #777); }
 .mk-xbtn:hover { color: var(--mk-crit, #FF0000); }
@@ -1347,19 +1361,20 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-seg button.active { background: var(--root-background-color, #fff); color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .mk-draft-only { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--subtle-color, #777); cursor: pointer; user-select: none; }
 .mk-draft-only input { accent-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); margin: 0; }
-.mk-draft-foot { display: flex; justify-content: space-between; align-items: center; margin: 6px 2px; font-size: 11.5px; color: var(--subtle-color, #777); }
+.mk-draft-foot { display: flex; justify-content: space-between; align-items: center; margin: 2px 2px; font-size: 11.5px; color: var(--subtle-color, #777); }
+.mk-draft-foot-dup { margin: 0 2px 2px; }
 .mk-draft-size { width: 34px; height: 20px; text-align: center; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-pill, 999px); background: var(--root-background-color, #fff); color: var(--root-color, inherit); font-size: 11.5px; font-family: inherit; }
 .mk-draft-size:focus { outline: none; border-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); }
 .mk-draft-pager { display: inline-flex; align-items: center; gap: 4px; }
 .mk-draft-pager .mk-icon { width: 20px; height: 20px; }
 .mk-draft-pagepill { min-width: 22px; text-align: center; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-pill, 999px); padding: 1px 7px; color: var(--root-color, inherit); }
-.mk-draft-btns { display: flex; justify-content: flex-end; gap: 8px; margin: 2px 0 10px; }
+.mk-draft-btns { display: flex; justify-content: flex-end; gap: 8px; margin: 1px 0 6px; }
 .mk-btn { border: none; font-family: inherit; font-size: 12px; font-weight: 600; padding: 5px 16px; border-radius: var(--ui-radius-pill, 999px); cursor: pointer; background: var(--subtle-background-color, rgba(128,128,128,.15)); color: var(--root-color, inherit); }
 .mk-btn:hover { filter: brightness(1.06); }
 .mk-btn:disabled { opacity: .45; cursor: default; }
 .mk-btn:disabled:hover { filter: none; }
 .mk-btn-primary { background: var(--primary-button-background-color, var(--ui-accent-color, var(--tone-accent, #0059b8))); color: var(--primary-button-color, #fff); }
-.mk-draft-sect { font-weight: 600; font-size: 14px; color: var(--root-color, inherit); margin: 4px 0 6px; }
+.mk-draft-sect { font-weight: 600; font-size: 14px; color: var(--root-color, inherit); margin: 4px 0 2px; }
 .mk-recents { border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-lg, 6px); min-height: 90px; padding: 8px; }
 .mk-foot-danger { background: var(--tone-danger, var(--mk-crit, #FF0000)) !important; }
 .mk-conflict.flash { outline: 2px solid var(--ui-accent-text-color, var(--tone-accent, #0059b8)); outline-offset: 2px; }
@@ -1443,7 +1458,15 @@ html, body { margin: 0; padding: 0; height: 100%; }
     <section class="mk-screen" id="mk-screen-draft" hidden>
       <div class="mk-draft-head">
         <span class="mk-draft-title">Changes</span>
-        <input class="mk-draft-filter" id="mk-draft-filter" type="text" placeholder="Page" spellcheck="false" autocomplete="off">
+        <span style="display:inline-flex;align-items:center;gap:6px"><span class="mk-draft-filterlabel">Filter</span><input class="mk-draft-filter" id="mk-draft-filter" type="text" placeholder="Page" spellcheck="false" autocomplete="off"></span>
+      </div>
+      <div class="mk-draft-foot mk-draft-foot-dup" id="mk-draft-foot-dup" hidden>
+        <span class="mk-draft-count">Show <input id="mk-draft-size-dup" class="mk-draft-size" type="text" inputmode="numeric" value="5"> items</span>
+        <span class="mk-draft-pager">
+          <button class="mk-icon" id="mk-draft-prev-dup" title="Previous page"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>
+          <span class="mk-draft-pagepill" id="mk-draft-pageno-dup">1</span>
+          <button class="mk-icon" id="mk-draft-next-dup" title="Next page"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button>
+        </span>
       </div>
       <div class="mk-draft-table" id="mk-draft-list"></div>
       <div class="mk-draft-foot">
@@ -1930,7 +1953,7 @@ mikiedi.help_html = function()
 <li><b>Notification banner:</b> notices appear in a strip between the tab row and the content, one at a time in priority order (close one to see the next; "+N" counts the rest). Regular notices use the accent highlighter tone; warns are school-bus yellow; critical is exact red. Notices clamp to a single line; when the full text is longer, a <code>More</code> button opens the complete notice. Clickable notices (updates, mismatches) take you to the relevant place. Anything can queue one — update availability, a SilverBullet/Cadet version mismatch, hard bridge failures.</li>
 </ul></div>]],
     [[<div><h3>Draft tab</h3><ul>
-<li><b>Changes</b> — pages changed here but not yet published, A-Z. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection; <b>Revert</b> returns it to the last published version (unpublished edits are lost — nothing is fetched from Cadet). The X hides a row until the page changes again. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details.</li>
+<li><b>Changes</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync). The X hides a row until the page changes again. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details.</li>
 </ul></div>]],
     [[<div><h3>History tab</h3><ul>
 <li><b>Versions</b> — the current page's recorded history; the diff viewer compares any two of the ten most recent states. Undo/redo step the Cadet copy back and forward.</li>
@@ -2660,13 +2683,15 @@ function draftRows() {
 
 function draftLedHtml(leds) {
   const arr = asArr(leds);
-  let s = "<span class='mk-leds'>";
+  let s = "<span class='mk-ledbox' title='Change map: 5 bands, top to bottom (green = additions, red = deletions)'>";
   for (let i = 0; i < 5; i++) {
     const v = arr[i] || "none";
-    s += "<span class='mk-led " + (v === "add" ? "add" : v === "del" ? "del" : "") + "'></span>";
+    s += "<i class='mk-led " + (v === "add" ? "add" : v === "del" ? "del" : "") + "'></i>";
   }
   return s + "</span>";
 }
+
+const CHIP_ARROW = "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><path d='m9 18 6-6-6-6'/></svg>";
 
 function draftCounts(d, mode) {
   const hunks = mode === "meta" ? asArr(d.metaHunks) : asArr(d.contentHunks);
@@ -2705,10 +2730,10 @@ function draftDiffHtml(d, mode) {
 function draftChipHtml(d) {
   const slug = draftEsc(d.slug);
   if (d.status === "conflict") {
-    return "<span class='mk-chip conflict' data-chip='" + slug + "' title='" + draftEsc(d.detail || "conflict") + "'>conflict</span>";
+    return "<span class='mk-chip conflict' data-chip='" + slug + "' title='" + draftEsc(d.detail || "conflict") + "'>conflict" + CHIP_ARROW + "</span>";
   }
   if (d.status === "error") {
-    return "<span class='mk-chip error' data-chip='" + slug + "' title='" + draftEsc(d.detail || "error") + "'>error</span>";
+    return "<span class='mk-chip error' data-chip='" + slug + "' title='" + draftEsc(d.detail || "error") + "'>error" + CHIP_ARROW + "</span>";
   }
   if (d.status === "new") {
     return "<span class='mk-chip new' title='Never published from this space'>new</span>";
@@ -2724,7 +2749,7 @@ function updateDraftButtons(rows) {
   const sel = selectedSlugs();
   const pub = el("mk-draft-publish");
   const rev = el("mk-draft-revert");
-  pub.textContent = "Publish (" + sel.length + ")";
+  pub.textContent = sel.length > 0 ? "Publish (" + sel.length + ")" : "Publish";
   pub.disabled = sel.length === 0;
   rev.disabled = sel.length === 0;
   const allBox = el("mk-draft-all");
@@ -2740,9 +2765,29 @@ function updateDraftPager(total) {
   const maxPage = Math.max(0, Math.ceil(total / ps) - 1);
   if (draftState.page > maxPage) draftState.page = maxPage;
   if (draftState.page < 0) draftState.page = 0;
-  el("mk-draft-pageno").textContent = String(total === 0 ? 0 : draftState.page + 1);
-  el("mk-draft-prev").disabled = draftState.page <= 0;
-  el("mk-draft-next").disabled = draftState.page >= maxPage;
+  for (const suffix of ["", "-dup"]) {
+    const pill = el("mk-draft-pageno" + suffix);
+    const prev = el("mk-draft-prev" + suffix);
+    const next = el("mk-draft-next" + suffix);
+    if (pill) pill.textContent = String(total === 0 ? 0 : draftState.page + 1);
+    if (prev) prev.disabled = draftState.page <= 0;
+    if (next) next.disabled = draftState.page >= maxPage;
+  }
+}
+
+// The duplicated show/pager row (item: keep the controls reachable on a long
+// list) shows only when the CHANGES section itself runs past the visible
+// bottom of the panel — a short list overflown by Recents does not count.
+function updateDraftDupRow() {
+  const dup = el("mk-draft-foot-dup");
+  const list = el("mk-draft-list");
+  const body = document.querySelector(".mk-body");
+  if (!dup || !list || !body) { if (dup) dup.hidden = true; return; }
+  const rows = draftRows();
+  // Scroll-neutral comparison in content coordinates: the Changes list
+  // bottom (list top offset + height) against the body's visible height.
+  const listOffset = list.getBoundingClientRect().top - body.getBoundingClientRect().top;
+  dup.hidden = !(rows.length > 0 && listOffset + list.offsetHeight > body.clientHeight + 2);
 }
 
 function renderDraft() {
@@ -2766,8 +2811,8 @@ function renderDraft() {
     "<div class='mk-draft-row thead'>" +
     "<label class='mk-draft-check'><input type='checkbox' id='mk-draft-all'><span>Select all</span></label>" +
     "<span style='flex:1'></span>" +
-    "<button class='mk-mini' id='mk-draft-expand'>Expand all ⌄</button>" +
-    "<button class='mk-mini' id='mk-draft-collapse'>Collapse all ⌃</button>" +
+    "<button class='mk-mini' id='mk-draft-expand'>Expand all <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m6 9 6 6 6-6'/></svg></button>" +
+    "<button class='mk-mini' id='mk-draft-collapse'>Collapse all <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m18 15-6-6-6 6'/></svg></button>" +
     "</div>"
   );
   for (const d of pageRows) {
@@ -2776,10 +2821,12 @@ function renderDraft() {
     out.push("<div class='mk-draft-row" + (isCurrent ? " current" : "") + "' data-r='" + slug + "'>" +
       "<label class='mk-draft-check'><input type='checkbox' data-c='" + slug + "'" + (draftState.checked[d.slug] ? " checked" : "") + "></label>" +
       "<span class='mk-draft-name' data-n='" + slug + "' title='" + slug + "'>" + slug + "</span>" +
+      "<span class='mk-draft-tail'>" +
       draftChipHtml(d) +
       draftLedHtml(d.led) +
       "<button class='mk-icon mk-xbtn' data-x='" + slug + "' title='Clear from the list until it changes again'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M18 6 6 18M6 6l12 12'/></svg></button>" +
-      "<button class='mk-icon' data-e='" + slug + "' title='" + (draftState.expanded[d.slug] ? "Collapse" : "Expand") + " diff'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" + (draftState.expanded[d.slug] ? "<path d='m18 15-6-6-6 6'/>" : "<path d='m6 9 6 6 6-6'/>") + "</svg></button>" +
+      "<button class='mk-icon' data-e='" + slug + "' title='" + (draftState.expanded[d.slug] ? "Collapse" : "Expand") + " diff'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" + (draftState.expanded[d.slug] ? "<path d='m18 15-6-6-6 6'/>" : "<path d='m9 18 6-6-6-6'/>") + "</svg></button>" +
+      "</span>" +
       "</div>");
     if (draftState.expanded[d.slug]) {
       const mode = draftState.mode[d.slug] || "content";
@@ -2807,6 +2854,7 @@ function renderDraft() {
   box.innerHTML = out.join("");
   updateDraftPager(rows.length);
   updateDraftButtons(rows);
+  updateDraftDupRow();
 }
 
 async function draftPublishSelected() {
@@ -2833,8 +2881,8 @@ function draftRevertSelected() {
   if (!slugs.length) return;
   const list = slugs.map((s) => "<b>" + draftEsc(s) + "</b>").join(", ");
   openDialog(
-    "<div>Revert " + (slugs.length === 1 ? "<b>" + draftEsc(slugs[0]) + "</b>" : slugs.length + " pages (" + list + ")") + " to the last published version?</div>" +
-    "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>Unpublished local edits to these pages will be lost. This restores what SilverBullet itself published — Cadet memory is not fetched.</div>",
+    "<div>Revert " + (slugs.length === 1 ? "<b>" + draftEsc(slugs[0]) + "</b>" : slugs.length + " pages (" + list + ")") + " to the version on file?</div>" +
+    "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>Unpublished local edits to these pages will be lost. This restores what SilverBullet has on file — the pre-edit state, never a sync. Cadet is not written.</div>",
     [
       { label: "Revert", danger: true, cb: async () => {
         try {
@@ -2904,15 +2952,23 @@ function wireDraft() {
   const df = el("mk-draft-filter");
   df.addEventListener("input", () => { draftState.filter = df.value; draftState.page = 0; renderDraft(); });
   const dsz = el("mk-draft-size");
-  dsz.addEventListener("change", () => {
-    const v = Math.max(1, Math.min(200, parseInt(dsz.value, 10) || 5));
-    dsz.value = String(v);
-    draftState.pageSize = v;
+  const dszDup = el("mk-draft-size-dup");
+  const applySize = (v) => {
+    const n = Math.max(1, Math.min(200, parseInt(v, 10) || 5));
+    dsz.value = String(n);
+    if (dszDup) dszDup.value = String(n);
+    draftState.pageSize = n;
     draftState.page = 0;
     renderDraft();
-  });
-  el("mk-draft-prev").addEventListener("click", () => { if (draftState.page > 0) { draftState.page--; renderDraft(); } });
-  el("mk-draft-next").addEventListener("click", () => { draftState.page++; renderDraft(); });
+  };
+  dsz.addEventListener("change", () => applySize(dsz.value));
+  if (dszDup) dszDup.addEventListener("change", () => applySize(dszDup.value));
+  for (const suffix of ["", "-dup"]) {
+    const prev = el("mk-draft-prev" + suffix);
+    const next = el("mk-draft-next" + suffix);
+    if (prev) prev.addEventListener("click", () => { if (draftState.page > 0) { draftState.page--; renderDraft(); } });
+    if (next) next.addEventListener("click", () => { draftState.page++; renderDraft(); });
+  }
   el("mk-draft-publish").addEventListener("click", draftPublishSelected);
   el("mk-draft-revert").addEventListener("click", draftRevertSelected);
 

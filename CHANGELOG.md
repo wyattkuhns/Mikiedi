@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.6.2 — 2026-12-04
+
+Wyatt's 9-item round on the Draft tab:
+
+- **Reliable current-page tracking (1):** the highlight used the payload's
+  `slug`, a snapshot from the last data build — it went stale (or pointed at
+  the wrong page) the moment you navigated. The Draft tab now polls the
+  editor's live current page every 1.2 s (via the new `Mikiedi: Panel
+  current page` command; the client editor API has no getCurrentPage
+  syscall). Arriving on a listed page highlights it, auto-expands its diff,
+  and jumps the pager to whichever page holds the row. Leaving the page
+  auto-collapses it again — unless you expanded or collapsed that row by
+  hand, in which case your choice sticks. Non-bridge pages (Library/,
+  Mikiedi/, CONFIG) highlight nothing.
+- **Expand/Collapse all (2):** the two buttons sit 2 px apart instead of the
+  row gap, and their chevrons are 13 px with 2.75 stroke — thicker, not
+  darker.
+- **LED map is horizontal (3):** five horizontal bands (7×3 px) in a wider
+  ~55×11 px pill, with 7 px of air before the row's revert button.
+- **Full-height expand hit area (4):** the row's expand/collapse chevron
+  stretches the full row height and reaches the right edge of the list
+  (26 px wide, no side padding), so expanding is a fat target instead of a
+  13 px icon.
+- **Top page selector only when needed (5):** the duplicated "Show N items"
+  row now appears exactly when the BOTTOM selector is scrolled out of view
+  — it re-evaluates as the panel scrolls, so it hides itself again at the
+  bottom of the list instead of squatting there permanently.
+- **The row button really reverts (6):** the old X merely hid the row. It is
+  now a revert button (undo-arrow icon) that restores the page to the
+  on-file state, and its prompt states what it will discard, straight from
+  the row's diff: "This will discard +37/-16 draft changes."
+- **Dialog buttons, no dark patterns (7):** 8 px of air between option
+  buttons; the default choice renders plain grey on the left, the
+  deliberate action gets the accent (primary) or warn/critical (revert)
+  color on the right.
+- **Divider (8):** a hairline separates the Changes section from Recents.
+- **Settings (9):** "Always show the top page selector" checkbox on the
+  Settings screen (`mikiedi.draftDupAlways`), for anyone who wants the
+  duplicate selector permanently visible.
+
 ## 0.6.1 — 2026-12-04
 
 - **Draft tab rebuilt around three versions per page (Wyatt's re-explanation

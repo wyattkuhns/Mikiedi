@@ -776,7 +776,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.6.1"
+local MIKIEDI_VERSION = "0.6.2"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -790,6 +790,7 @@ mikiedi.settings_snapshot = function()
   local dock = "rhs"
   local okD, dv = pcall(config.get, "mikiedi.dock", "rhs")
   if okD and type(dv) == "string" and dv ~= "" then dock = dv end
+  local ok5, da = pcall(config.get, "mikiedi.draftDupAlways", false)
   local excl = ""
   if type(opts.pullExclusions) == "table" then excl = table.concat(opts.pullExclusions, ", ") end
   local okX, xr = pcall(config.get, "mikiedi.pullExclusions", "")
@@ -797,6 +798,7 @@ mikiedi.settings_snapshot = function()
   return {
     bridgeUrl = url,
     autoRefresh = opts.autoRefresh,
+    draftDupAlways = ok5 and da == true,
     pullExclusions = excl,
     logRetentionAmount = tostring(ok1 and la or "30"),
     logRetentionUnit = tostring(ok2 and lu or "days"),
@@ -1254,9 +1256,10 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-popup-close:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); }
 .mk-popup-content { flex: 1 1 auto; min-height: 0; overflow-y: auto; font-size: 12.5px; line-height: 1.55; padding: 0 14px 4px 14px; overflow-wrap: break-word; }
 .mk-popup-content a { color: var(--link-color, #0059b8); }
-.mk-popup-foot { flex: 0 0 auto; display: flex; justify-content: flex-end; padding: 10px 14px 0 14px; }
-.mk-popup-foot button { background: var(--primary-button-background-color, var(--ui-accent-color, var(--tone-accent, #0059b8))); color: var(--primary-button-color, #fff); border: none; font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 22px; border-radius: var(--ui-radius-pill, 999px); cursor: pointer; }
+.mk-popup-foot { flex: 0 0 auto; display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px 0 14px; }
+.mk-popup-foot button { background: var(--subtle-background-color, rgba(128,128,128,.15)); color: var(--root-color, inherit); border: none; font-family: inherit; font-size: 12px; font-weight: 600; padding: 6px 22px; border-radius: var(--ui-radius-pill, 999px); cursor: pointer; }
 .mk-popup-foot button:hover { filter: brightness(1.08); }
+.mk-foot-primary { background: var(--primary-button-background-color, var(--ui-accent-color, var(--tone-accent, #0059b8))) !important; color: var(--primary-button-color, #fff) !important; }
 /* Notification dot tones: accent normally, school-bus yellow for warns, exact red for critical. */
 #mikiedi-root { --mk-warn: #FFD800; --mk-crit: #FF0000; }
 .mk-dot, .mk-badge-dot, .mk-errdot { background: var(--ui-accent-color, var(--tone-accent, #0059b8)); }
@@ -1331,17 +1334,20 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-chip.error { background: color-mix(in srgb, var(--mk-crit, #FF0000) 12%, transparent); color: var(--mk-crit, #FF0000); border-color: color-mix(in srgb, var(--mk-crit, #FF0000) 40%, transparent); }
 .mk-chip.new { background: color-mix(in srgb, var(--tone-info, #0059b8) 14%, transparent); color: var(--tone-info, var(--tone-accent, #0059b8)); border-color: color-mix(in srgb, var(--tone-info, #0059b8) 30%, transparent); }
 .mk-chip svg { width: 9px; height: 9px; flex: 0 0 auto; }
-.mk-draft-tail { display: inline-flex; align-items: center; gap: 0; flex: 0 0 auto; }
+.mk-draft-tail { display: inline-flex; align-items: center; gap: 0; flex: 0 0 auto; align-self: stretch; }
 .mk-draft-row .mk-icon { width: 18px; height: 20px; }
-.mk-ledbox { display: inline-flex; flex-direction: column; justify-content: center; gap: 2px; flex: 0 0 auto; padding: 2px 4px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-pill, 999px); background: var(--subtle-background-color, rgba(128,128,128,.05)); }
-.mk-led { width: 12px; height: 2px; border-radius: 1px; background: rgba(128,128,128,.28); }
+.mk-draft-row .mk-icon.mk-ebtn { align-self: stretch; width: 26px; height: auto; margin: 0 -6px 0 2px; border-radius: 0; justify-content: center; }
+.mk-ebtn:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); }
+.mk-ledbox { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 2px; flex: 0 0 auto; padding: 3px 5px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-pill, 999px); background: var(--subtle-background-color, rgba(128,128,128,.05)); }
+.mk-led { width: 7px; height: 3px; border-radius: 2px; background: rgba(128,128,128,.28); }
 .mk-led.add { background: var(--tone-success, #1a7f37); }
 .mk-led.del { background: var(--mk-crit, #FF0000); }
 .mk-mini { display: inline-flex; align-items: center; gap: 4px; background: none; border: none; color: var(--subtle-color, #777); font-family: inherit; font-size: 11px; cursor: pointer; padding: 2px 6px; border-radius: 4px; flex: 0 0 auto; }
-.mk-mini svg { width: 11px; height: 11px; }
+.mk-mini svg { width: 13px; height: 13px; }
 .mk-mini:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); }
-.mk-xbtn { color: var(--subtle-color, #777); }
-.mk-xbtn:hover { color: var(--mk-crit, #FF0000); }
+.mk-draft-toggles { display: inline-flex; align-items: center; gap: 2px; }
+.mk-rvbtn { color: var(--subtle-color, #777); margin-left: 7px; }
+.mk-rvbtn:hover { color: var(--mk-crit, #FF0000); }
 .mk-draft-diffwrap { flex: 1 1 100%; padding: 2px 4px 4px 22px; cursor: default; }
 .mk-draft-sumline { display: flex; justify-content: flex-end; align-items: center; gap: 8px; font-size: 11px; padding: 1px 2px 3px; color: var(--subtle-color, #777); }
 .mk-draft-sum .mk-pos { color: var(--tone-success, #1a7f37); font-weight: 600; }
@@ -1375,6 +1381,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-btn:disabled:hover { filter: none; }
 .mk-btn-primary { background: var(--primary-button-background-color, var(--ui-accent-color, var(--tone-accent, #0059b8))); color: var(--primary-button-color, #fff); }
 .mk-draft-sect { font-weight: 600; font-size: 14px; color: var(--root-color, inherit); margin: 4px 0 2px; }
+#mk-screen-draft .mk-draft-sect { border-top: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); margin-top: 10px; padding-top: 8px; }
 .mk-recents { border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-lg, 6px); min-height: 90px; padding: 8px; }
 .mk-foot-danger { background: var(--tone-danger, var(--mk-crit, #FF0000)) !important; }
 .mk-conflict.flash { outline: 2px solid var(--ui-accent-text-color, var(--tone-accent, #0059b8)); outline-offset: 2px; }
@@ -1857,6 +1864,17 @@ command.define {
 }
 
 command.define {
+  name = "Mikiedi: Panel current page",
+  hide = true,
+  run = function()
+    -- v0.6.2: the panel's Draft tab polls this to track the page the user is
+    -- actually viewing (the client editor API has no getCurrentPage syscall,
+    -- and the payload's slug goes stale between data builds).
+    return editor.getCurrentPage()
+  end,
+}
+
+command.define {
   name = "Mikiedi: Panel drafts publish",
   hide = true,
   run = function(args)
@@ -1953,7 +1971,7 @@ mikiedi.help_html = function()
 <li><b>Notification banner:</b> notices appear in a strip between the tab row and the content, one at a time in priority order (close one to see the next; "+N" counts the rest). Regular notices use the accent highlighter tone; warns are school-bus yellow; critical is exact red. Notices clamp to a single line; when the full text is longer, a <code>More</code> button opens the complete notice. Clickable notices (updates, mismatches) take you to the relevant place. Anything can queue one — update availability, a SilverBullet/Cadet version mismatch, hard bridge failures.</li>
 </ul></div>]],
     [[<div><h3>Draft tab</h3><ul>
-<li><b>Changes</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync). The X hides a row until the page changes again. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details.</li>
+<li><b>Changes</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync), and each row's undo-arrow button reverts just that page, telling you first how many changes it will discard. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details.</li>
 </ul></div>]],
     [[<div><h3>History tab</h3><ul>
 <li><b>Versions</b> — the current page's recorded history; the diff viewer compares any two of the ten most recent states. Undo/redo step the Cadet copy back and forward.</li>
@@ -2210,7 +2228,11 @@ function popupFoot(buttons) {
   for (const b of buttons || [{ label: "OK" }]) {
     const btn = document.createElement("button");
     btn.textContent = b.label;
+    // No dark patterns: the default option button is plain grey; only the
+    // deliberate primary (accent) or destructive (warn/critical) choice
+    // gets color, and it sits on the right.
     if (b.danger) btn.classList.add("mk-foot-danger");
+    else if (b.primary) btn.classList.add("mk-foot-primary");
     btn.addEventListener("click", (ev) => { ev.stopPropagation(); closePopup(); if (b.cb) b.cb(); });
     foot.appendChild(btn);
   }
@@ -2598,6 +2620,7 @@ function renderSettings() {
     "<div class='mk-field'><label>Bridge token</label><input type='password' id='mk-set-token' value='' placeholder='unchanged — leave blank to keep'><div class='mk-hint'>Write-only: the stored token is never shown back.</div></div>" +
     "<div class='mk-field'><label>Pull exclusions (comma-separated slug prefixes)</label><input type='text' id='mk-set-excl' value='" + esc(s.pullExclusions || "") + "'><div class='mk-hint'>Slugs and prefixes the Pull command will not fetch.</div></div>" +
     "<div class='mk-field'><label>Auto-refresh after publish</label><div class='mk-check'><input type='checkbox' id='mk-set-refresh'" + (s.autoRefresh ? " checked" : "") + "><span>Pull the refreshed page after each state-changing operation</span></div></div>" +
+    "<div class='mk-field'><label>Draft tab</label><div class='mk-check'><input type='checkbox' id='mk-set-dup'" + (s.draftDupAlways ? " checked" : "") + "><span>Always show the top page selector (Show N items / pager)</span></div><div class='mk-hint'>Off: the duplicate selector at the top appears only while the bottom one is scrolled out of view.</div></div>" +
     "<div class='mk-field'><label>Log retention</label><div class='mk-row3'><input type='number' id='mk-set-la' min='1' value='" + esc(s.logRetentionAmount || "30") + "'><select id='mk-set-lu'>" + unitOpts(s.logRetentionUnit || "days") + "</select></div><div class='mk-hint'>How long the Cadet side keeps the operation log. 'never' stops recording new entries.</div></div>" +
     "<div class='mk-field'><label>Version retention</label><div class='mk-row3'><input type='number' id='mk-set-va' min='1' value='" + esc(s.versionRetentionAmount || "90") + "'><select id='mk-set-vu'>" + unitOpts(s.versionRetentionUnit || "forever") + "</select></div><div class='mk-hint'>How long full page versions are kept (diffs, undo/redo). 'never' disables undo/redo.</div></div>" +
     "<div class='mk-btns'><button type='submit' class='mk-primary' id='mk-set-save'>Save</button></div>";
@@ -2609,6 +2632,7 @@ function renderSettings() {
       ["bridgeUrl", el("mk-set-url").value.trim()],
       ["pullExclusions", el("mk-set-excl").value],
       ["autoRefresh", el("mk-set-refresh").checked],
+      ["draftDupAlways", el("mk-set-dup").checked],
       ["logRetentionAmount", el("mk-set-la").value],
       ["logRetentionUnit", el("mk-set-lu").value],
       ["versionRetentionAmount", el("mk-set-va").value],
@@ -2638,7 +2662,9 @@ const draftState = {
   mode: {},        // slug -> "content" | "meta"
   only: {},        // slug -> only-show-changes
   heights: {},     // slug -> user-resized diff height (px)
-  seenCurrent: {}, // slugs auto-expanded once as "the page you are viewing"
+  curSlug: null,   // v0.6.2: the LIVE page being viewed (polled, not the stale payload slug)
+  manualExpand: {}, // slug -> the user explicitly expanded this row (auto-collapse spares it)
+  manualCollapse: {}, // slug -> the user explicitly collapsed this row (auto-expand spares it)
 };
 
 const draftEsc = esc;
@@ -2683,7 +2709,7 @@ function draftRows() {
 
 function draftLedHtml(leds) {
   const arr = asArr(leds);
-  let s = "<span class='mk-ledbox' title='Change map: 5 bands, top to bottom (green = additions, red = deletions)'>";
+  let s = "<span class='mk-ledbox' title='Change map: 5 bands, left to right (green = additions, red = deletions)'>";
   for (let i = 0; i < 5; i++) {
     const v = arr[i] || "none";
     s += "<i class='mk-led " + (v === "add" ? "add" : v === "del" ? "del" : "") + "'></i>";
@@ -2776,28 +2802,28 @@ function updateDraftPager(total) {
 }
 
 // The duplicated show/pager row (item: keep the controls reachable on a long
-// list) shows only when the CHANGES section itself runs past the visible
-// bottom of the panel — a short list overflown by Recents does not count.
+// list) shows only when the BOTTOM selector is not visible without scrolling
+// — a short list needs no duplicate, and scrolling down far enough to see the
+// bottom selector hides the top one again (v0.6.2: re-evaluated on scroll).
 function updateDraftDupRow() {
   const dup = el("mk-draft-foot-dup");
-  const list = el("mk-draft-list");
   const body = document.querySelector(".mk-body");
-  if (!dup || !list || !body) { if (dup) dup.hidden = true; return; }
-  const rows = draftRows();
-  // Scroll-neutral comparison in content coordinates: the Changes list
-  // bottom (list top offset + height) against the body's visible height.
-  const listOffset = list.getBoundingClientRect().top - body.getBoundingClientRect().top;
-  dup.hidden = !(rows.length > 0 && listOffset + list.offsetHeight > body.clientHeight + 2);
+  const foot = document.querySelector("#mk-screen-draft > .mk-draft-foot:not(.mk-draft-foot-dup)");
+  if (!dup || !body || !foot) { if (dup) dup.hidden = true; return; }
+  if ((data.settings || {}).draftDupAlways) { dup.hidden = false; return; }
+  // Viewport-coordinate test, so it tracks the live scroll position: the top
+  // selector appears exactly when the bottom one is out of view.
+  const br = body.getBoundingClientRect();
+  const fr = foot.getBoundingClientRect();
+  dup.hidden = !(fr.bottom > br.bottom + 2);
 }
 
 function renderDraft() {
   const box = el("mk-draft-list");
-  const slugNow = data.slug;
-  // The page the user is viewing: highlighted + expanded (once per appearance).
-  if (slugNow && !draftState.seenCurrent[slugNow]) {
-    draftState.seenCurrent[slugNow] = true;
-    draftState.expanded[slugNow] = true;
-  }
+  const slugNow = draftState.curSlug || data.slug;
+  // The page the user is viewing: highlighted + auto-expanded. The live
+  // tracker (syncCurrentPage) owns expansion/collapse on navigation; this
+  // only guarantees the highlight class matches the tracked slug.
   const present = new Set(asArr(data.drafts).map((d) => d.slug));
   for (const k of Object.keys(draftState.checked)) if (!present.has(k)) delete draftState.checked[k];
   for (const k of Object.keys(draftState.expanded)) if (!present.has(k)) delete draftState.expanded[k];
@@ -2811,8 +2837,7 @@ function renderDraft() {
     "<div class='mk-draft-row thead'>" +
     "<label class='mk-draft-check'><input type='checkbox' id='mk-draft-all'><span>Select all</span></label>" +
     "<span style='flex:1'></span>" +
-    "<button class='mk-mini' id='mk-draft-expand'>Expand all <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m6 9 6 6 6-6'/></svg></button>" +
-    "<button class='mk-mini' id='mk-draft-collapse'>Collapse all <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m18 15-6-6-6 6'/></svg></button>" +
+    "<span class='mk-draft-toggles'><button class='mk-mini' id='mk-draft-expand'>Expand all <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.75' stroke-linecap='round' stroke-linejoin='round'><path d='m6 9 6 6 6-6'/></svg></button><button class='mk-mini' id='mk-draft-collapse'>Collapse all <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.75' stroke-linecap='round' stroke-linejoin='round'><path d='m18 15-6-6-6 6'/></svg></button></span>" +
     "</div>"
   );
   for (const d of pageRows) {
@@ -2824,8 +2849,8 @@ function renderDraft() {
       "<span class='mk-draft-tail'>" +
       draftChipHtml(d) +
       draftLedHtml(d.led) +
-      "<button class='mk-icon mk-xbtn' data-x='" + slug + "' title='Clear from the list until it changes again'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M18 6 6 18M6 6l12 12'/></svg></button>" +
-      "<button class='mk-icon' data-e='" + slug + "' title='" + (draftState.expanded[d.slug] ? "Collapse" : "Expand") + " diff'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" + (draftState.expanded[d.slug] ? "<path d='m18 15-6-6-6 6'/>" : "<path d='m9 18 6-6-6-6'/>") + "</svg></button>" +
+      "<button class='mk-icon mk-rvbtn' data-rv='" + slug + "' title='Revert to the version on file'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8'/><path d='M3 3v5h5'/></svg></button>" +
+      "<button class='mk-icon mk-ebtn' data-e='" + slug + "' title='" + (draftState.expanded[d.slug] ? "Collapse" : "Expand") + " diff'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" + (draftState.expanded[d.slug] ? "<path d='m18 15-6-6-6 6'/>" : "<path d='m9 18 6-6-6-6'/>") + "</svg></button>" +
       "</span>" +
       "</div>");
     if (draftState.expanded[d.slug]) {
@@ -2884,6 +2909,7 @@ function draftRevertSelected() {
     "<div>Revert " + (slugs.length === 1 ? "<b>" + draftEsc(slugs[0]) + "</b>" : slugs.length + " pages (" + list + ")") + " to the version on file?</div>" +
     "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>Unpublished local edits to these pages will be lost. This restores what SilverBullet has on file — the pre-edit state, never a sync. Cadet is not written.</div>",
     [
+      { label: "Cancel" },
       { label: "Revert", danger: true, cb: async () => {
         try {
           const r = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel drafts revert", slugs));
@@ -2904,23 +2930,90 @@ function draftRevertSelected() {
   );
 }
 
-function draftClearOne(slug) {
+// v0.6.2: the row-level button reverts ONE page to the on-file state (it used
+// to merely hide the row). The prompt shows the change counts the revert will
+// discard, straight from the row's diff.
+function draftRevertOne(slug) {
+  const d = asArr(data.drafts).find((x) => x.slug === slug);
+  let adds = 0, dels = 0;
+  for (const mode of ["content", "meta"]) {
+    if (mode === "meta" && !(d && d.hasMeta)) continue;
+    const c = draftCounts(d, mode);
+    adds += c.adds;
+    dels += c.dels;
+  }
+  const counts = adds || dels
+    ? "This will discard <b>+" + adds + "</b>/<b>-" + dels + "</b> draft changes."
+    : "This discards the draft changes on this page.";
   openDialog(
-    "<div>Hide <b>" + draftEsc(slug) + "</b> from the Changes list until the page changes again?</div>" +
-    "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>Nothing is published, reverted or written — the row just stays out of the list while its content stays as it is now.</div>",
+    "<div>Revert <b>" + draftEsc(slug) + "</b> to the version on file?</div>" +
+    "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>" + counts + " The page returns to its pre-edit state — what SilverBullet has on file, never a sync.</div>",
     [
-      { label: "Clear", danger: true, cb: async () => {
+      { label: "Cancel" },
+      { label: "Revert", danger: true, cb: async () => {
         try {
-          const r = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel drafts clear", [slug]));
-          if (r && r.ok === false) await call("editor.flashNotification", "Mikiedi: " + (r.err || "clear failed"));
+          const r = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel drafts revert", [slug]));
+          if (r && r.ok === false) await call("editor.flashNotification", "Mikiedi: " + (r.err || "revert failed"));
+          else {
+            const errs = r && r.errors ? asArr(r.errors) : [];
+            await call("editor.flashNotification", errs.length ? "Mikiedi: revert failed — " + errs.join("; ") : "Mikiedi: reverted '" + slug + "' to the on-file state");
+          }
         } catch (e) {
-          await call("editor.flashNotification", "Mikiedi: " + (e && e.message ? e.message : "clear failed"));
+          await call("editor.flashNotification", "Mikiedi: " + (e && e.message ? e.message : "revert failed"));
         }
+        delete draftState.checked[slug];
         await refreshData(true);
       } },
-      { label: "Cancel" },
     ]
   );
+}
+
+// --- v0.6.2: live current-page tracking -------------------------------------
+// The payload's data.slug is a snapshot taken when the panel data was built,
+// so the highlight went stale (or wrong) as soon as the user navigated. Ask
+// the editor directly instead, and react to navigation: auto-expand the
+// highlighted row, auto-collapse the one left behind (unless the user
+// expanded it manually), and page the list to wherever the row lives.
+function isBridgeSlug(name) {
+  if (!name || typeof name !== "string") return false;
+  if (/^Library\//.test(name) || /^Mikiedi\//.test(name) || name === "CONFIG" || name === "Mikiedi") return false;
+  return true;
+}
+
+async function syncCurrentPage() {
+  let name = null;
+  try {
+    name = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel current page"));
+  } catch (e) { return; }
+  if (typeof name !== "string" || name === "") name = null;
+  if (!isBridgeSlug(name)) name = null;
+  const prev = draftState.curSlug;
+  if (prev === name) return;
+  // Leaving a page: auto-collapse it unless the user expanded it by hand.
+  const listed = asArr(data.drafts).some((d) => d.slug === prev);
+  if (prev && listed && draftState.expanded[prev] && !draftState.manualExpand[prev]) {
+    delete draftState.expanded[prev];
+  }
+  draftState.curSlug = name;
+  if (!name) { renderDraft(); return; }
+  // Arriving on a page: auto-expand its row (unless the user collapsed it by
+  // hand) and jump the pager to its page.
+  const row = asArr(data.drafts).find((d) => d.slug === name);
+  if (row) {
+    if (!draftState.expanded[name] && !draftState.manualCollapse[name]) draftState.expanded[name] = true;
+    const rows = draftRows();
+    const idx = rows.findIndex((d) => d.slug === name);
+    if (idx >= 0) {
+      const target = Math.floor(idx / Math.max(1, draftState.pageSize));
+      if (target !== draftState.page) draftState.page = target;
+    }
+  }
+  renderDraft();
+  // Bring the highlighted row into view even when the pager didn't move.
+  requestAnimationFrame(() => {
+    const elr = document.querySelector(".mk-draft-row.current");
+    if (elr && elr.scrollIntoView) elr.scrollIntoView({ block: "nearest" });
+  });
 }
 
 function draftChipClick(slug, status) {
@@ -2941,8 +3034,8 @@ function draftChipClick(slug, status) {
     "<div><b>" + draftEsc(slug) + "</b> was sent back to drafts.</div>" +
     "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>" + detail + "</div>",
     [
-      { label: "Open page", cb: () => call("editor.navigate", slug) },
       { label: "OK" },
+      { label: "Open page", primary: true, cb: () => call("editor.navigate", slug) },
     ]
   );
 }
@@ -2971,6 +3064,9 @@ function wireDraft() {
   }
   el("mk-draft-publish").addEventListener("click", draftPublishSelected);
   el("mk-draft-revert").addEventListener("click", draftRevertSelected);
+  // The top selector tracks the bottom one's visibility as the panel scrolls.
+  const draftBody = document.querySelector(".mk-body");
+  if (draftBody) draftBody.addEventListener("scroll", () => requestAnimationFrame(updateDraftDupRow), { passive: true });
 
   const list = el("mk-draft-list");
   list.addEventListener("change", (ev) => {
@@ -2993,11 +3089,16 @@ function wireDraft() {
     }
   });
   list.addEventListener("click", (ev) => {
-    const t = ev.target.closest("[data-e],[data-x],[data-chip],[data-n],[data-m],[data-r],#mk-draft-expand,#mk-draft-collapse");
+    const t = ev.target.closest("[data-e],[data-rv],[data-chip],[data-n],[data-m],[data-r],#mk-draft-expand,#mk-draft-collapse");
     if (!t) return;
     if (t.id === "mk-draft-expand" || t.id === "mk-draft-collapse") {
       const on = t.id === "mk-draft-expand";
-      for (const d of draftRows()) draftState.expanded[d.slug] = on;
+      for (const d of draftRows()) {
+        draftState.expanded[d.slug] = on;
+        if (on) delete draftState.manualCollapse[d.slug];
+        else { draftState.manualCollapse[d.slug] = true; delete draftState.manualExpand[d.slug]; }
+      }
+      if (!on) draftState.manualExpand = {};
       renderDraft();
       return;
     }
@@ -3010,8 +3111,8 @@ function wireDraft() {
       }
       return;
     }
-    const slug = t.dataset.e || t.dataset.x || t.dataset.chip || t.dataset.n || t.dataset.r;
-    if (t.dataset.x) { draftClearOne(slug); return; }
+    const slug = t.dataset.e || t.dataset.rv || t.dataset.chip || t.dataset.n || t.dataset.r;
+    if (t.dataset.rv) { draftRevertOne(slug); return; }
     if (t.dataset.chip) {
       const d = asArr(data.drafts).find((x) => x.slug === slug);
       draftChipClick(slug, d ? d.status : "error");
@@ -3020,6 +3121,8 @@ function wireDraft() {
     if (t.dataset.n) { call("editor.navigate", t.dataset.n); return; }
     if (t.dataset.e) {
       draftState.expanded[t.dataset.e] = !draftState.expanded[t.dataset.e];
+      if (draftState.expanded[t.dataset.e]) { draftState.manualExpand[t.dataset.e] = true; delete draftState.manualCollapse[t.dataset.e]; }
+      else { draftState.manualCollapse[t.dataset.e] = true; delete draftState.manualExpand[t.dataset.e]; }
       renderDraft();
       return;
     }
@@ -3029,6 +3132,8 @@ function wireDraft() {
     // the input before that change reaches us.
     if (ev.target.closest("input,button,label,a,select,textarea")) return;
     draftState.expanded[slug] = !draftState.expanded[slug];
+    if (draftState.expanded[slug]) { draftState.manualExpand[slug] = true; delete draftState.manualCollapse[slug]; }
+    else { draftState.manualCollapse[slug] = true; delete draftState.manualExpand[slug]; }
     renderDraft();
   });
   // Persist user-resized diff heights (CSS resize handle) per session.
@@ -3589,6 +3694,10 @@ mikiedi_panel_script_b = table.concat({
 "  renderSettings();",
 "  wireDraft();",
 "  show(screen);",
+"  // v0.6.2: live current-page tracking — poll the editor so the Draft tab's",
+"  // highlight follows navigation without a payload refresh.",
+"  syncCurrentPage();",
+"  setInterval(syncCurrentPage, 1200);",
 "  // Demo notices (fake update prompts + a long lorem ipsum) exercise the",
 "  // banner stack and the \"More\" popup. Deliberately NOT once-marked: every",
 "  // re-render re-queues them so they can be tested repeatedly.",

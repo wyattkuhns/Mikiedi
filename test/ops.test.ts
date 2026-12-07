@@ -9,7 +9,8 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { handleOp, type BridgeDeps, type BridgeResponse } from "../src/ops.ts";
+import { handleOp, pillBands, type BridgeDeps, type BridgeResponse } from "../src/ops.ts";
+import { type DiffHunk, type DiffLine } from "../src/diff.ts";
 import { sha256Hex } from "../src/revision.ts";
 import { validatePageContent, splitFrontmatter, parseFrontmatter } from "../src/frontmatter.ts";
 import { validateSlug } from "../src/slugs.ts";
@@ -370,7 +371,7 @@ describe("drafts op", () => {
     expect(p.status).toBe("changed");
     expect(p.adds).toBeGreaterThan(0);
     expect(Array.isArray(p.contentHunks)).toBe(true);
-    expect(p.led).toHaveLength(5);
+    expect(p.pills).toHaveLength(5);
     expect(p.hasMeta).toBe(true);
     expect(p.baselineAt).toBe("2026-11-16T12:00:00.000Z");
   });
@@ -528,5 +529,126 @@ describe("drafts op: baseline without version content", () => {
     const res = await call(d, { op: "drafts", pages: [{ slug: "draft-h", content: page("draft-h", "H") }] });
     const p = (res as any).result.pages[0];
     expect(p.status).toBe("new");
+  });
+});
+
+// v0.6.4: synced pages drop out of the drafts list, queued deletions join it.
+describe("drafts op v0.6.4: synced pages and queued deletions", () => {
+  test("a draft that matches Cadet's actual copy is synced, not an unpublished draft", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "sync-a", content: page("sync-a", "Sync A", ["test"], "Published body.") }] });
+    // Cadet's copy moves out-of-band (a memory write), then the editor pulls
+    // it — draft and Cadet now agree, but the published baseline lags.
+    const moved = page("sync-a", "Sync A", ["test"], "Cadet-side body.");
+    writeFileSync(join(conceptsDir(), "sync-a.md"), moved);
+    const res = await call(d, { op: "drafts", pages: [{ slug: "sync-a", content: moved }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("unchanged");
+    expect((res as any).result.resynced).toBe(true);
+    // The baseline was re-anchored: a later round stays quiet.
+    const res2 = await call(d, { op: "drafts", pages: [{ slug: "sync-a", content: moved }] });
+    expect((res2 as any).result.pages[0].status).toBe("unchanged");
+    expect((res2 as any).result.resynced).toBe(false);
+  });
+
+  test("publishing a synced page's own bytes no longer raises a phantom conflict", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "sync-b", content: page("sync-b", "Sync B") }] });
+    const moved = page("sync-b", "Sync B", ["test"], "Cadet-side body.");
+    writeFileSync(join(conceptsDir(), "sync-b.md"), moved);
+    await call(d, { op: "drafts", pages: [{ slug: "sync-b", content: moved }] });
+    const r = await call(d, { op: "publish", pages: [{ slug: "sync-b", content: moved }] });
+    expect((r as any).result.pages[0].status).not.toBe("conflict");
+  });
+
+  test("locally deleted page still in Cadet memory lists as a queued deletion", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "del-a", content: page("del-a", "Del A", ["test"], "Line one.\nLine two.") }] });
+    const res = await call(d, { op: "drafts", pages: [{ slug: "del-a", deleted: true }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("deleted");
+    expect(p.dels).toBeGreaterThan(0);
+    expect(p.adds).toBe(0);
+    expect(p.detail).toMatch(/deletion/i);
+    expect(p.pills.every((v: string) => v === "del" || v === "off")).toBe(true);
+    // The panel's publish command carries the deletion through the CAS-guarded
+    // delete op: fetch Cadet's live hash, then delete.
+    const pr = await call(d, { op: "page", slug: "del-a" });
+    const dr = await call(d, { op: "delete", slug: "del-a", baseHash: (pr as any).result.hash });
+    expect((dr as any).result.pages[0].status).toBe("deleted");
+    // After the deletion the candidate resolves and stops being listed.
+    const res2 = await call(d, { op: "drafts", pages: [{ slug: "del-a", deleted: true }] });
+    expect((res2 as any).result.pages[0].status).toBe("unchanged");
+  });
+
+  test("a queued deletion whose Cadet copy is gone resolves and drops the dead baseline", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "del-b", content: page("del-b", "Del B") }] });
+    rmSync(join(conceptsDir(), "del-b.md"));
+    const res = await call(d, { op: "drafts", pages: [{ slug: "del-b", deleted: true }] });
+    expect((res as any).result.pages[0].status).toBe("unchanged");
+    expect((res as any).result.resynced).toBe(true);
+  });
+
+  test("pills split the diff into fifths with add/del/mix/off values", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "pill-a", content: page("pill-a", "P", ["test"], "One.\nTwo.\nThree.\nFour.\nFive.") }] });
+    const res = await call(d, { op: "drafts", pages: [{ slug: "pill-a", content: page("pill-a", "P", ["test"], "One.\nTWO.\nThree.\nFOUR.\nFive.") }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("changed");
+    expect(p.pills).toHaveLength(5);
+    for (const v of p.pills) expect(["add", "del", "mix", "off"]).toContain(v);
+  });
+
+  test("v0.6.5 pill rule: >25% of a fifth's edits rounds it red or green, no dominance needed", () => {
+    const line = (type: string, text = "x"): DiffLine => ({ type, text } as DiffLine);
+    const hunk = (lines: DiffLine[]): DiffHunk => ({ aStart: 1, bStart: 1, lines });
+    const fifth = (lines: DiffLine[]): DiffHunk[] => {
+      // One hunk whose lines fill exactly one fifth; four padding hunks of
+      // context so the slice boundaries land on the tested fifth.
+      const pad = () => hunk(Array.from({ length: 8 }, () => line("ctx", "c")));
+      return [pad(), pad(), hunk(lines), pad(), pad()];
+    };
+    // Pure additions / pure deletions.
+    expect(pillBands(fifth(Array.from({ length: 4 }, () => line("add"))))[2]).toBe("add");
+    expect(pillBands(fifth(Array.from({ length: 4 }, () => line("del"))))[2]).toBe("del");
+    // 3 adds + 1 del: only the positive share crosses 25% → green.
+    expect(pillBands(fifth([line("add"), line("add"), line("add"), line("del")]))[2]).toBe("add");
+    // 1 add + 3 dels: only the negative share crosses 25% → red.
+    expect(pillBands(fifth([line("add"), line("del"), line("del"), line("del")]))[2]).toBe("del");
+    // 3 adds + 5 dels: BOTH cross 25% — the larger share wins, no dominance
+    // ratio required (the v0.6.4 rule would have called this red only at ≥75%).
+    expect(pillBands(fifth([line("add"), line("add"), line("add"), line("del"), line("del"), line("del"), line("del"), line("del")]))[2]).toBe("del");
+    // Mirror image: 5 adds + 3 dels → green.
+    expect(pillBands(fifth([line("del"), line("del"), line("del"), line("add"), line("add"), line("add"), line("add"), line("add")]))[2]).toBe("add");
+    // Exact tie above both thresholds → grey.
+    expect(pillBands(fifth([line("add"), line("add"), line("del"), line("del")]))[2]).toBe("mix");
+    // Below both thresholds → grey (genuinely mixed, e.g. 1 add + 1 del).
+    expect(pillBands(fifth([line("add"), line("del")]))[2]).toBe("mix");
+    // A small balanced edit inside a mostly-unchanged fifth reads grey, not
+    // red/green: 1 add + 1 del + 6 context lines.
+    expect(pillBands(fifth([line("add"), line("del"), line("ctx"), line("ctx"), line("ctx"), line("ctx"), line("ctx"), line("ctx")]))[2]).toBe("mix");
+    // A fifth with no changed lines shows no pill at all.
+    expect(pillBands(fifth([line("ctx"), line("ctx")]))[2]).toBe("off");
+    expect(pillBands([])).toEqual([]);
+    // The whole strip still returns five values for a real diff.
+    const full = [
+      hunk([line("add"), line("del")]),
+      hunk([line("del"), line("del"), line("del"), line("del")]),
+      hunk([line("ctx")]),
+      hunk([line("add"), line("add"), line("add")]),
+      hunk([line("ctx"), line("del")]),
+    ];
+    expect(pillBands(full)).toHaveLength(5);
+  });
+
+  test("pages op exposes the baselined flag the sweep needs", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "pg-a", content: page("pg-a", "PG A") }] });
+    writeFileSync(join(conceptsDir(), "pg-b.md"), page("pg-b", "PG B"));
+    const res = await call(d, { op: "pages" });
+    const pages = (res as any).result.pages;
+    expect(pages.find((x: any) => x.slug === "pg-a").baselined).toBe(true);
+    expect(pages.find((x: any) => x.slug === "pg-b").baselined).toBe(false);
   });
 });

@@ -31,7 +31,7 @@ import { isRootSlug } from "./roots.ts";
 import { OpLock } from "./lock.ts";
 import { parseRetention, applyRetention, type Retention, type PruneReport } from "./retention.ts";
 import { recordVersion, readVersionIndex, readVersionContent, findVersionByHash, type VersionEntry } from "./versions.ts";
-import { diffContents, type DiffHunk } from "./diff.ts";
+import { diffContents, type DiffHunk, type DiffLine } from "./diff.ts";
 
 export interface BridgeDeps {
   config: ResolvedConfig;
@@ -101,7 +101,44 @@ function withMutex<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-const PLUGIN_VERSION = "0.6.3";
+const PLUGIN_VERSION = "0.6.5";
+
+/**
+ * v0.6.5 change-map pills (Wyatt's correction of the v0.6.4 rule): five
+ * vertical pills, one per fifth of the diff text (hunk order, context lines
+ * included in the slicing). The 25% threshold runs over the fifth's CHANGED
+ * lines only — a fifth rounds green when >25% of its edits are additions and
+ * red when >25% are deletions; neither dominance nor a near-full rewrite is
+ * required, so a small mixed edit inside a large page can still read grey.
+ * When both colors cross 25% the larger share wins (an exact tie stays grey);
+ * below both thresholds the fifth is genuinely mixed → grey. A fifth with no
+ * changed lines shows no pill at all.
+ */
+export function pillBands(hunks: DiffHunk[]): string[] {
+  const lines: DiffLine[] = [];
+  for (const h of hunks) for (const l of h.lines) lines.push(l);
+  const total = lines.length;
+  if (total === 0) return [];
+  const slices = [0, 1, 2, 3, 4].map(() => ({ add: 0, del: 0 }));
+  lines.forEach((l, i) => {
+    const s = slices[Math.min(4, Math.floor((i / total) * 5))];
+    if (l.type === "add") s.add++;
+    else if (l.type === "del") s.del++;
+  });
+  return slices.map((s) => {
+    const changed = s.add + s.del;
+    if (changed === 0) return "off";
+    const posHit = s.add / changed > 0.25;
+    const negHit = s.del / changed > 0.25;
+    if (posHit && negHit) {
+      if (s.add === s.del) return "mix";
+      return s.add > s.del ? "add" : "del";
+    }
+    if (posHit) return "add";
+    if (negHit) return "del";
+    return "mix";
+  });
+}
 
 function iso(deps: BridgeDeps): string {
   return (deps.now ?? (() => new Date()))().toISOString();
@@ -846,6 +883,10 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
           return c === null ? null : sha256Hex(c);
         })(),
         lastPublishedAt: state.baselines[p.slug]?.at ?? null,
+        // v0.6.4: whether this space has the page on file as the Cadet state
+        // (a baseline). The Draft tab sweep uses it to spot locally deleted
+        // pages that still exist in Cadet memory — queued deletions.
+        baselined: state.baselines[p.slug] != null,
         conflict: state.conflicts[p.slug]?.at ?? null,
         deletedByBridge: state.deleted[p.slug]?.at ?? null,
       }));
@@ -1105,29 +1146,8 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
         }
         return { hunks: out, truncated };
       };
-      // Five-band change map for the LED strip. Adds land by their position
-      // in the new body, deletions by their position in the old one — the
-      // document fractions line up closely enough for a 5-light summary.
-      const ledBands = (hunks: DiffHunk[], oldLines: number, newLines: number): string[] => {
-        const counts = [0, 0, 0, 0, 0].map(() => ({ add: 0, del: 0 }));
-        const bandOf = (line: number | undefined, total: number): number => {
-          if (!line || total <= 0) return 0;
-          const idx = Math.min(4, Math.max(0, Math.floor(((line - 1) / total) * 5)));
-          return idx;
-        };
-        for (const h of hunks) {
-          for (const l of h.lines) {
-            if (l.type === "add") counts[bandOf(l.b, newLines)].add++;
-            else if (l.type === "del") counts[bandOf(l.a, oldLines)].del++;
-          }
-        }
-        return counts.map((c) => {
-          if (c.add > 0 && c.del > 0) return c.add >= c.del ? "add" : "del";
-          if (c.add > 0) return "add";
-          if (c.del > 0) return "del";
-          return "none";
-        });
-      };
+      // v0.6.5 change-map pills live at module scope as pillBands() so the
+      // test suite can exercise the rounding rule directly.
       // v0.6.1 hardening: a huge corpus of never-published pages can make the
       // panel payload enormous (every diff embedded in the iframe srcdoc) —
       // heavy enough to OOM a renderer. Rows past the cap keep their status,
@@ -1137,12 +1157,69 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
       const MAX_DRAFT_ROWS = 60;
       const now = iso(deps);
       let implicitAdopt = false;
+      // v0.6.4: baselines re-anchored to Cadet's copy when the draft has
+      // demonstrably caught up with it, and dead baselines dropped when a
+      // queued-deletion slug turns out to be gone on both sides.
+      let resynced = false;
       const rawPages = list.slice(0, MAX_PAGES).map((raw) => {
         const slug = String(raw?.slug ?? "");
         const content = typeof raw?.content === "string" ? raw.content : null;
         const slugProblem = slugError(slug);
-        if (slugProblem || content === null) {
-          return { slug, status: "error", detail: slugProblem?.issues?.[0] ?? "page content missing from the request" };
+        if (slugProblem) {
+          return { slug, status: "error", detail: slugProblem.issues?.[0] ?? "invalid slug" };
+        }
+        // v0.6.4 queued deletions: the page no longer exists in this space,
+        // but the bridge still has it baselined in Cadet memory. The row
+        // shows what publishing will remove; the delete op itself stays
+        // CAS-guarded and snapshots Cadet's current copy first.
+        if (raw?.deleted === true && content === null) {
+          if (state.conflicts[slug]) {
+            return { slug, status: "conflict", detail: "An unresolved conflict is recorded for this page — resolve it from the Conflicts tab before publishing the deletion." };
+          }
+          if (lastOutcome.get(slug) === "error") {
+            return { slug, status: "error", detail: lastDetail.get(slug) || "the last operation on this page failed" };
+          }
+          const canonical = readBridgePage(deps.workspaceDir, deps.config.conceptsDir, slug);
+          if (canonical === null) {
+            // The page is gone in Cadet memory too: nothing left to delete.
+            // Drop the dead baseline so the slug stops cycling through sweeps.
+            if (state.baselines[slug]) { delete state.baselines[slug]; resynced = true; }
+            return { slug, status: "unchanged" };
+          }
+          if (state.deleted[slug]) return { slug, status: "unchanged" };
+          const idx = readVersionIndex(deps.dataDir, slug);
+          const pubEntry = [...idx].reverse().find((e) => e.op === "publish" && e.hash !== null && e.file);
+          let baseline = pubEntry ? readVersionContent(deps.dataDir, slug, pubEntry) : null;
+          if (baseline === null) {
+            // Never published from this space (adopted): the on-file state is
+            // whatever Cadet currently holds — which is exactly what the
+            // deletion would remove.
+            baseline = canonical;
+          }
+          const baselineAt = pubEntry?.ts ?? state.baselines[slug]?.at ?? null;
+          const baseSplit = splitFrontmatter(baseline);
+          const c = capHunks(diffContents(baseSplit ? baseSplit.body : "", "", 2), MAX_DIFF_LINES);
+          const m = capHunks(diffContents(baseSplit?.frontmatterLines?.join("\n") ?? "", "", 2), MAX_DIFF_LINES);
+          let dels = 0;
+          for (const h of c.hunks) for (const l of h.lines) if (l.type === "del") dels++;
+          return {
+            slug,
+            status: "deleted",
+            detail: "Deleted from this space but still in Cadet memory. Publishing carries the deletion (CAS-guarded; Cadet's current copy is snapshotted first).",
+            ...(baselineAt ? { baselineAt } : {}),
+            adds: 0,
+            dels,
+            net: -dels,
+            contentHunks: c.hunks,
+            metaHunks: m.hunks,
+            contentTruncated: c.truncated,
+            metaTruncated: m.truncated,
+            hasMeta: Boolean(baseSplit?.frontmatterLines),
+            pills: pillBands(c.hunks),
+          };
+        }
+        if (content === null) {
+          return { slug, status: "error", detail: "page content missing from the request" };
         }
         // Dismissed (cleared) rows stay hidden while the content is unchanged.
         const dismissed = state.dismissedDrafts[slug];
@@ -1205,8 +1282,30 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
             status = "new";
           }
         } else if (baseline === content) {
+          // The baseline here IS Cadet's current copy (recovered/recovered
+          // fallback): if a recorded baseline lags behind it, catch it up.
+          if (baselineSource === "cadet" && rec) {
+            const ch = sha256Hex(content);
+            if (rec.hash !== ch) { state.baselines[slug] = { hash: ch, at: now }; resynced = true; }
+          }
           return { slug, status: "unchanged", baselineAt };
         } else {
+          // v0.6.4: a draft that matches Cadet's ACTUAL copy is synced, not
+          // an unpublished draft — the published baseline is simply behind
+          // (the editor pulled or the two sides were reconciled outside the
+          // version store). It drops out of the list, and the recorded
+          // baseline is re-anchored to the copy the editor demonstrably has,
+          // so publish's CAS guard compares against reality instead of
+          // raising phantom conflicts.
+          const cadetNow = readBridgePage(deps.workspaceDir, deps.config.conceptsDir, slug);
+          if (cadetNow !== null && cadetNow === content) {
+            const cadetHash = sha256Hex(cadetNow);
+            if (rec && rec.hash !== cadetHash) {
+              state.baselines[slug] = { hash: cadetHash, at: now };
+              resynced = true;
+            }
+            return { slug, status: "unchanged", baselineAt };
+          }
           status = "changed";
           if (baselineSource === "cadet" && rec) {
             detail = "Cadet's copy moved since the recorded baseline — the diff below is against Cadet's current copy; publishing may raise a conflict.";
@@ -1241,7 +1340,7 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
           contentTruncated: c.truncated,
           metaTruncated: m.truncated,
           hasMeta,
-          led: ledBands(c.hunks, oldBody.split("\n").length, newBody.split("\n").length),
+          pills: pillBands(c.hunks),
         };
       });
       const capped = rawPages.map((p, i) =>
@@ -1249,10 +1348,10 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
           ? { ...p, contentHunks: [], metaHunks: [], hunksOmitted: true }
           : p,
       );
-      // Implicit adopts (never-published pages whose draft matches Cadet's
-      // copy exactly) mutate state — persist them with the drafts round.
-      if (implicitAdopt) saveState(deps.dataDir, state);
-      return { ok: true, op: "drafts", result: { pages: capped, truncatedRequest: list.length > MAX_PAGES, diffsCapped: rawPages.length > MAX_DRAFT_ROWS, implicitAdopt } };
+      // Implicit adopts and baseline re-anchors mutate state — persist them
+      // with the drafts round.
+      if (implicitAdopt || resynced) saveState(deps.dataDir, state);
+      return { ok: true, op: "drafts", result: { pages: capped, truncatedRequest: list.length > MAX_PAGES, diffsCapped: rawPages.length > MAX_DRAFT_ROWS, implicitAdopt, resynced } };
     }
 
     case "revert": {

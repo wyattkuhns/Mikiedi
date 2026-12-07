@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.6.5 — 2026-12-07
+
+Wyatt's 10-item round on the v0.6.4 Draft tab:
+
+- **Change-map pill rule corrected (items 1–2).** The 25% threshold now runs
+  over a fifth's CHANGED lines only: a pill rounds green when >25% of the
+  fifth's edits are additions, red when >25% are deletions — no dominance
+  ratio and no near-full-rewrite requirement. When both colors cross 25% the
+  larger share wins (an exact tie stays grey); below both thresholds the
+  fifth is genuinely mixed → grey. `pillBands` moved to module scope and is
+  exported for direct unit tests. The LED container is rectangular (4px
+  radius instead of full-pill, so its corners stop fighting the row's pill
+  chips), fixed at 18px height (halfway between the row icons and the status
+  chips) instead of stretching with the row, with slightly smaller pills.
+- **Dialog button convention (items 3, 5).** `popupFoot` now enforces the
+  ordering: the affirmative sits RIGHTMOST in the accent color (warn/critical
+  when the primary action is destructive), alternatives to its left in plain
+  grey. Fixed the queued-deletion chip dialog passing a second OK-shaped
+  button (the duplicate-OK bug) and a stray second Cancel in the multi-page
+  revert prompt.
+- **Show defaults to 10 entries (item 4)** in both pager rows and the
+  fallback.
+- **Filter bar (item 6).** The search box is a third narrower (max 213px),
+  and when the panel gets thin the label+box group wraps to its own line
+  under the title instead of the label being clipped at the panel edge.
+- **Update banner and version dot unified (item 7).** One `updateAvailable()`
+  source of truth now feeds both the boot banner and the dot; demo mode's
+  fake release is computed one minor version ahead of the installed version
+  so both trigger, and the standalone fake demo update banners are gone.
+- **Metadata tab dot (item 8).** An accent dot on the diff viewer's Metadata
+  tab whenever frontmatter is altered by the diff. Deliberately sticky — no
+  view-tracking.
+- **Conflicts badge matches the tab (item 9).** The demo poll returned 2
+  conflicts while the demo payload had 3; the poll now returns the identical
+  list, so the badge and the tab cannot disagree.
+- **Queued deletions restyled (item 10).** No more "deleted" chip: the row
+  itself is the indicator — struck-through grey title on a lightly
+  greyed-out row.
+- PLUGIN_VERSION aligned to 0.6.5 (was left at 0.6.3 through v0.6.4).
+- The v0.6.4 op-engine changes (pill engine, queued deletions, synced-dropout
+  rule, `baselined` flag) that shipped live on 12/07 are included in this
+  commit's src/test sync.
+
+## 0.6.4 — 2026-12-07
+
+Draft tab round (Lua library; engine changes landed live and are included in
+the 0.6.5 commit's src/test sync):
+
+- **Five-pill percent change map** replacing the 7×3 LED block; real queued
+  deletions (sweep, ops, CAS-guarded delete publish, revert-restore); the
+  synced-dropout rule (a draft that byte-matches Cadet's actual copy drops
+  out of the list and the baseline re-anchors); panel-scoped `[hidden]` CSS
+  fix; white-on-red danger buttons; X revert icon; flex filter bar.
+
 ## 0.6.3 — 2026-12-07
 
 Platform-race resilience, same evening as the Cadet 0.14.1 upgrade fallout:

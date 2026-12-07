@@ -792,7 +792,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.6.4"
+local MIKIEDI_VERSION = "0.6.5"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -1024,8 +1024,10 @@ mikiedi.demo_payload = function(payload, slug)
   -- excessively long lorem ipsum so the "More" popup can be exercised.
   local lorem = string.rep("Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum. ", 12)
   payload.demo_notices = {
-    { id = "demo-upd-crit", tone = "crit", text = "Update available: v0.6.0 — CRITICAL security fix. Click to view the changelog.", html = "<b>Update available: v0.6.0</b> — <i>critical security fix</i>. Click to view the changelog.", action = "changelog" },
-    { id = "demo-upd-info", tone = "info", text = "Update available: v0.6.1 — minor improvements and doc updates. Click to view the changelog.", action = "changelog" },
+    -- v0.6.5: the fake update banners live here NO MORE — the update banner
+    -- and the version dot now both derive from the demo release in
+    -- loadUpdates (one value, one operation). This list only carries
+    -- notices that have no other source.
     { id = "demo-lorem", tone = "info", text = lorem },
   }
   payload.entries = {
@@ -1068,7 +1070,7 @@ mikiedi.demo_payload = function(payload, slug)
   }
   payload.demo = true
   -- v0.6 Draft tab demo rows: exercise every chip state, both diff modes,
-  -- pagination at the default 5-per-page, and an empty Recents panel.
+  -- pagination at the default 10-per-page, and an empty Recents panel.
   local function dh(aStart, bStart, lines)
     return { aStart = aStart, bStart = bStart, lines = lines }
   end
@@ -1398,13 +1400,15 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-diff .hdr { color: var(--tone-info, var(--subtle-color)); padding: 1px 6px; border-top: 1px solid var(--panel-border-color, rgba(128,128,128,.15)); background: var(--subtle-background-color); }
 
 /* --- v0.6 Draft tab -------------------------------------------------------- */
-.mk-draft-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 2px; }
-/* v0.6.4: the filter grows with the sidebar and wins over the title — the
-   title truncates first when the panel gets thin, the search stays usable. */
-.mk-draft-title { font-weight: 600; font-size: 14px; color: var(--root-color, inherit); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mk-draft-filterwrap { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 156px; justify-content: flex-end; }
+.mk-draft-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; row-gap: 2px; flex-wrap: wrap; margin: 2px 0 2px; }
+/* v0.6.5: the filter is a third narrower, and when the panel gets thin the
+   whole label+box group wraps to its own line under the title instead of the
+   label being clipped at the panel edge (the Changes title truncates first
+   on line one, the search stays usable on line two). */
+.mk-draft-title { font-weight: 600; font-size: 14px; color: var(--root-color, inherit); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-draft-filterwrap { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; justify-content: flex-end; margin-left: auto; }
 .mk-draft-filterlabel { color: var(--subtle-color, #777); font-size: 12px; flex: 0 0 auto; }
-.mk-draft-filter { flex: 1 1 auto; min-width: 150px; max-width: 320px; height: 24px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); background: var(--root-background-color, #fff); color: var(--root-color, inherit); border-radius: var(--ui-radius-lg, 6px); padding: 0 8px; font-size: 12px; font-family: inherit; }
+.mk-draft-filter { flex: 1 1 auto; min-width: 100px; max-width: 213px; height: 24px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); background: var(--root-background-color, #fff); color: var(--root-color, inherit); border-radius: var(--ui-radius-lg, 6px); padding: 0 8px; font-size: 12px; font-family: inherit; }
 .mk-draft-filter:focus { outline: none; border-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); }
 .mk-draft-filter::placeholder { color: var(--meta-subtle-color, var(--subtle-color, #999)); }
 .mk-draft-table { border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-lg, 6px); overflow: hidden; }
@@ -1412,6 +1416,11 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-draft-row:first-child { border-top: none; }
 .mk-draft-row.thead { min-height: 28px; color: var(--subtle-color, #777); font-size: 11.5px; gap: 8px; }
 .mk-draft-row.current { background: color-mix(in srgb, var(--ui-accent-text-color, var(--tone-accent, #0059b8)) 16%, transparent); box-shadow: inset 3px 0 0 var(--ui-accent-text-color, var(--tone-accent, #0059b8)); }
+/* v0.6.5: queued deletions are the row itself — struck-through grey title,
+   lightly greyed-out row background, no separate status chip. */
+.mk-draft-row.qdel { background: color-mix(in srgb, var(--subtle-color, #999) 7%, transparent); }
+.mk-draft-row.qdel .mk-draft-name { text-decoration: line-through; color: var(--subtle-color, #999); }
+.mk-draft-row.qdel .mk-draft-name:hover { text-decoration-color: var(--subtle-color, #999); }
 .mk-draft-check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; flex: 0 0 auto; }
 .mk-draft-check input { accent-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); margin: 0; }
 .mk-draft-name { flex: 1 1 auto; font-size: 12.5px; color: var(--root-color, inherit); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1420,15 +1429,19 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-chip { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; border-radius: var(--ui-radius-pill, 999px); padding: 1px 7px; cursor: pointer; flex: 0 0 auto; border: 1px solid transparent; }
 .mk-chip.conflict { background: color-mix(in srgb, var(--mk-warn, #FFD800) 22%, transparent); color: var(--root-color, inherit); border-color: color-mix(in srgb, var(--mk-warn, #FFD800) 55%, transparent); }
 .mk-chip.error { background: color-mix(in srgb, var(--mk-crit, #FF0000) 12%, transparent); color: var(--mk-crit, #FF0000); border-color: color-mix(in srgb, var(--mk-crit, #FF0000) 40%, transparent); }
-.mk-chip.deleted { background: color-mix(in srgb, var(--mk-crit, #FF0000) 12%, transparent); color: var(--mk-crit, #FF0000); border-color: color-mix(in srgb, var(--mk-crit, #FF0000) 40%, transparent); text-decoration: line-through; }
 .mk-chip.new { background: color-mix(in srgb, var(--tone-info, #0059b8) 14%, transparent); color: var(--tone-info, var(--tone-accent, #0059b8)); border-color: color-mix(in srgb, var(--tone-info, #0059b8) 30%, transparent); }
 .mk-chip svg { width: 9px; height: 9px; flex: 0 0 auto; }
 .mk-draft-tail { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; align-self: stretch; }
 .mk-draft-row .mk-icon { width: 18px; height: 20px; }
 .mk-draft-row .mk-icon.mk-ebtn { align-self: stretch; width: 26px; height: auto; margin: 0 -6px 0 2px; border-radius: 0; justify-content: center; }
 .mk-ebtn:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); }
-.mk-ledbox { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 2px; flex: 0 0 auto; padding: 2px 3px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-pill, 999px); background: var(--subtle-background-color, rgba(128,128,128,.05)); }
-.mk-led { width: 4px; height: 12px; border-radius: 2px; background: rgba(128,128,128,.28); }
+/* v0.6.5: the change-map box is rectangular (the old full-pill radius made
+   its corners fight the row's pill chips), sized to sit vertically between
+   the row icons (20px) and the status chips (16px) instead of stretching
+   with the row, and slightly smaller overall with the pills keeping their
+   proportions. */
+.mk-ledbox { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 2px; flex: 0 0 auto; align-self: center; box-sizing: border-box; height: 18px; padding: 2px 3px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: 4px; background: var(--subtle-background-color, rgba(128,128,128,.05)); }
+.mk-led { width: 3.5px; height: 11px; border-radius: 2px; background: rgba(128,128,128,.28); }
 .mk-led.add { background: var(--tone-success, #1a7f37); }
 .mk-led.del { background: var(--mk-crit, #FF0000); }
 .mk-led.mix { background: var(--subtle-color, #999); }
@@ -1453,7 +1466,8 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-diff2 .empty { color: var(--meta-color, #999); padding: 6px; }
 .mk-diff-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
 .mk-seg { display: inline-flex; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-pill, 999px); padding: 1px; gap: 1px; background: var(--subtle-background-color, rgba(128,128,128,.06)); }
-.mk-seg button { background: transparent; border: none; color: var(--subtle-color, #777); font-family: inherit; font-size: 10.5px; font-weight: 500; padding: 2px 9px; border-radius: var(--ui-radius-pill, 999px); cursor: pointer; }
+.mk-seg button { position: relative; background: transparent; border: none; color: var(--subtle-color, #777); font-family: inherit; font-size: 10.5px; font-weight: 500; padding: 2px 9px; border-radius: var(--ui-radius-pill, 999px); cursor: pointer; }
+.mk-seg button .mk-dot { top: -2px; right: 0; }
 .mk-seg button.active { background: var(--root-background-color, #fff); color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .mk-draft-only { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--subtle-color, #777); cursor: pointer; user-select: none; }
 .mk-draft-only input { accent-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); margin: 0; }
@@ -1558,7 +1572,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
         <span class="mk-draft-filterwrap"><span class="mk-draft-filterlabel">Filter</span><input class="mk-draft-filter" id="mk-draft-filter" type="text" placeholder="Page" spellcheck="false" autocomplete="off"></span>
       </div>
       <div class="mk-draft-foot mk-draft-foot-dup" id="mk-draft-foot-dup" hidden>
-        <span class="mk-draft-count">Show <input id="mk-draft-size-dup" class="mk-draft-size" type="text" inputmode="numeric" value="5"> items</span>
+        <span class="mk-draft-count">Show <input id="mk-draft-size-dup" class="mk-draft-size" type="text" inputmode="numeric" value="10"> items</span>
         <span class="mk-draft-pager">
           <button class="mk-icon" id="mk-draft-prev-dup" title="Previous page"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>
           <span class="mk-draft-pagepill" id="mk-draft-pageno-dup">1</span>
@@ -1567,7 +1581,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
       </div>
       <div class="mk-draft-table" id="mk-draft-list"></div>
       <div class="mk-draft-foot">
-        <span class="mk-draft-count">Show <input id="mk-draft-size" class="mk-draft-size" type="text" inputmode="numeric" value="5"> items</span>
+        <span class="mk-draft-count">Show <input id="mk-draft-size" class="mk-draft-size" type="text" inputmode="numeric" value="10"> items</span>
         <span class="mk-draft-pager">
           <button class="mk-icon" id="mk-draft-prev" title="Previous page"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>
           <span class="mk-draft-pagepill" id="mk-draft-pageno">1</span>
@@ -1886,9 +1900,12 @@ command.define {
       local kind = (mikiedi._demo_poll_n % 2 == 1) and "warn" or "crit"
       return { bridgeOk = true, demoRefreshFail = true, errKind = kind,
         errDetail = "demo: simulated retrieval refresh failure (try " .. mikiedi._demo_poll_n .. ")",
+        -- v0.6.5: identical to payload.conflicts — the badge and the tab now
+        -- literally cannot disagree (the demo used to say 2 here and show 3).
         conflicts = {
           { slug = "demo-note", at = "2026-11-29T15:05:00Z" },
           { slug = "demo-long", at = "2026-11-29T15:12:00Z" },
+          { slug = "wyatt-kuhus", at = "2026-11-28T09:00:00Z" },
         }, lastRefreshAt = "2026-11-29T15:20:00Z", pendingRefresh = false }
     end
     local conflicts, lastRefreshAt, pendingRefresh = {}, nil, nil
@@ -2099,7 +2116,7 @@ mikiedi.help_html = function()
 <li><b>Notification banner:</b> notices appear in a strip between the tab row and the content, one at a time in priority order (close one to see the next; "+N" counts the rest). Regular notices use the accent highlighter tone; warns are school-bus yellow; critical is exact red. Notices clamp to a single line; when the full text is longer, a <code>More</code> button opens the complete notice. Clickable notices (updates, mismatches) take you to the relevant place. Anything can queue one — update availability, a SilverBullet/Cadet version mismatch, hard bridge failures.</li>
 </ul></div>]],
     [[<div><h3>Draft tab</h3><ul>
-<li><b>Changes</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync), and each row's X button reverts just that page, telling you first how many changes it will discard. Chips mark pages a conflict or error sent back to drafts, plus queued deletions (a page deleted here that still exists in Cadet memory — publishing the selection carries the deletion, CAS-guarded): a conflict chip jumps to the Conflicts tab, an error or deleted chip opens its details. The change map's pills split the content diff into fifths — green additions, red deletions, grey a nearly-full rewrite.</li>
+<li><b>Changes</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync), and each row's X button reverts just that page, telling you first how many changes it will discard. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details. A queued deletion (a page deleted here that still exists in Cadet memory — publishing the selection carries the deletion, CAS-guarded) shows as its own row style instead of a chip: struck-through grey title on a lightly greyed-out row. The change map's pills split the content diff into fifths — green additions, red deletions, grey a mixed fifth (a pill rounds red or green once more than 25% of that fifth's edits are deletions or additions).</li>
 </ul></div>]],
     [[<div><h3>History tab</h3><ul>
 <li><b>Versions</b> — the current page's recorded history; the diff viewer compares any two of the ten most recent states. Undo/redo step the Cadet copy back and forward.</li>
@@ -2350,15 +2367,19 @@ const popupEl = el("mk-popup");
 // The popup footer is rebuilt per dialog: the standard dialogue gets its
 // single OK button back every time; custom dialogs (Draft tab error chips,
 // revert/clear confirmations) put their option buttons in its place.
+// v0.6.5 convention (Wyatt): the affirmative sits RIGHTMOST in the accent
+// color — warn/critical red instead when the primary action is destructive —
+// and alternative actions sit to its left in plain secondary grey. The
+// ordering is enforced here so call sites can list buttons naturally.
 function popupFoot(buttons) {
   const foot = document.querySelector(".mk-popup-foot");
   foot.innerHTML = "";
-  for (const b of buttons || [{ label: "OK" }]) {
+  const list = (buttons || [{ label: "OK" }]).slice();
+  const isAffirmative = (b) => b.primary || b.danger || list.length === 1;
+  const ordered = list.filter((b) => !isAffirmative(b)).concat(list.filter(isAffirmative));
+  for (const b of ordered) {
     const btn = document.createElement("button");
     btn.textContent = b.label;
-    // No dark patterns: the default option button is plain grey; only the
-    // deliberate primary (accent) or destructive (warn/critical) choice
-    // gets color, and it sits on the right.
     if (b.danger) btn.classList.add("mk-foot-danger");
     else if (b.primary) btn.classList.add("mk-foot-primary");
     btn.addEventListener("click", (ev) => { ev.stopPropagation(); closePopup(); if (b.cb) b.cb(); });
@@ -2442,16 +2463,9 @@ async function bootNotices() {
       }
     }
   } catch (e) {}
-  const rel = asArr(updates && updates.releases)[0];
-  if (rel) {
-    const latest = String(rel.tag || "").replace(/^v/, "");
-    if (latest && verCmp(latest, data.version || "0.0.0") > 0) {
-      // Release-label convention: put "critical", "security" or "exploit" in
-      // the release title or body to make the update banner critical.
-      const hay = String(rel.tag + " " + (rel.name || "") + " " + (rel.body || "")).toLowerCase();
-      const critical = hay.indexOf("critical") >= 0 || hay.indexOf("security") >= 0 || hay.indexOf("exploit") >= 0;
-      notify(critical ? "crit" : "info", "Update available: v" + latest + " — click to view the changelog.", { id: "update", once: true, click: () => show("changelog") });
-    }
+  const upd = updateAvailable();
+  if (upd) {
+    notify(upd.critical ? "crit" : "info", "Update available: v" + upd.latest + " — click to view the changelog.", { id: "update", once: true, click: () => show("changelog") });
   }
   const bv = data.bridge_version;
   if (bv && verCmp(String(bv), data.version || "0.0.0") !== 0) {
@@ -2520,8 +2534,14 @@ function verCmp(a, b) {
 }
 async function loadUpdates(force) {
   if (data.demo) {
+    // v0.6.5: the demo release is always one minor version ahead of the
+    // running one, so the banner AND the dot both trigger — they read this
+    // same value now (the old standalone demo update banners are gone).
+    const p = String(data.version || "0.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+    while (p.length < 3) p.push(0);
+    const next = "v" + p[0] + "." + (p[1] + 1) + ".0";
     updates = { fetchedAt: Date.now(), releases: [
-      { tag: "v0.6.0", name: "Demo release — critical security fix", at: "2026-11-29T00:00:00Z", body: "Demo release note — this entry is fake, shown so the update dot, critical banner and changelog layout can be reviewed." },
+      { tag: next, name: "Demo release — critical security fix", at: "2026-11-29T00:00:00Z", body: "Demo release note — this entry is fake, shown so the update dot, critical banner and changelog layout can be reviewed." },
       { tag: "v" + (data.version || "0.0.0"), name: "Installed version (demo)", at: "2026-11-28T00:00:00Z", body: "The version currently installed. In demo mode nothing here is fetched from GitHub." },
     ] };
     applyUpdateDot();
@@ -2544,23 +2564,33 @@ async function loadUpdates(force) {
   }
   applyUpdateDot();
 }
+// v0.6.5: ONE source of truth for "is an update available". The boot banner
+// and the version-number dot both derive from this, so they can never read
+// different values (demo mode used to run them as two independent
+// operations — banner from one fake, dot from another). Release-label
+// convention: put "critical", "security" or "exploit" in the release title
+// or body to make the banner and dot critical.
+function isCriticalRelease(rel) {
+  const hay = String((rel.tag || "") + " " + (rel.name || "") + " " + (rel.body || "")).toLowerCase();
+  return hay.indexOf("critical") >= 0 || hay.indexOf("security") >= 0 || hay.indexOf("exploit") >= 0;
+}
+function updateAvailable() {
+  const rel = asArr(updates && updates.releases)[0];
+  if (!rel) return null;
+  const latest = String(rel.tag || "").replace(/^v/, "");
+  if (!latest || verCmp(latest, data.version || "0.0.0") <= 0) return null;
+  return { rel, latest, critical: isCriticalRelease(rel) };
+}
 function applyUpdateDot() {
-  const dot = document.createElement("span");
-  dot.className = "mk-dot";
-  dot.id = "mk-updot";
   const old = el("mk-updot");
   if (old) old.remove();
-  if (updates && updates.releases && updates.releases.length) {
-    const latest = String(updates.releases[0].tag || "").replace(/^v/, "");
-    if (latest && verCmp(latest, data.version || "0.0.0") > 0) {
-      // A release labeled critical (see bootNotices) turns the dot exact red.
-      const rel = asArr(updates.releases)[0];
-      const hay = String(rel.tag + " " + (rel.name || "") + " " + (rel.body || "")).toLowerCase();
-      if (hay.indexOf("critical") >= 0 || hay.indexOf("security") >= 0 || hay.indexOf("exploit") >= 0) dot.className = "mk-dot crit";
-      dot.title = "Update available: v" + latest + " — click to view changelog";
-      el("mk-version").appendChild(dot);
-    }
-  }
+  const upd = updateAvailable();
+  if (!upd) return;
+  const dot = document.createElement("span");
+  dot.className = upd.critical ? "mk-dot crit" : "mk-dot";
+  dot.id = "mk-updot";
+  dot.title = "Update available: v" + upd.latest + " — click to view changelog";
+  el("mk-version").appendChild(dot);
 }
 async function renderReleases() {
   await loadUpdates(false);
@@ -2783,7 +2813,7 @@ function renderSettings() {
 // Per-session UI state (survives refreshes within this panel's lifetime).
 const draftState = {
   filter: "",
-  pageSize: 5,
+  pageSize: 10,
   page: 0,
   checked: {},     // slug -> checked
   expanded: {},    // slug -> expanded
@@ -2835,15 +2865,15 @@ function draftRows() {
   return titleHits.concat(contentHits);
 }
 
-// v0.6.4: the change map is five vertical pills, one per fifth of the content
-// diff text. Red = deletions dominate the fifth, green = additions do, grey =
-// a fifth that is nearly fully rewritten with a balanced add/del mix. Fifths
-// with no changed lines are omitted (and the whole box is skipped when the
-// content diff is empty, e.g. a frontmatter-only change).
+// v0.6.5: the change map is five vertical pills, one per fifth of the content
+// diff text. Red = >25% of the fifth's edits are deletions, green = >25% are
+// additions, grey = neither threshold crossed (a genuinely mixed fifth).
+// Fifths with no changed lines are omitted (and the whole box is skipped when
+// the content diff is empty, e.g. a frontmatter-only change).
 function draftLedHtml(pills) {
   const arr = asArr(pills).filter((v) => v && v !== "off");
   if (!arr.length) return "";
-  let s = "<span class='mk-ledbox' title='Change map: one pill per fifth of the content diff (green = additions, red = deletions, grey = nearly full rewrite)'>";
+  let s = "<span class='mk-ledbox' title='Change map: one pill per fifth of the content diff (green = additions, red = deletions, grey = mixed)'>";
   for (const v of arr) {
     s += "<i class='mk-led " + (v === "add" ? "add" : v === "del" ? "del" : "mix") + "'></i>";
   }
@@ -2894,9 +2924,8 @@ function draftChipHtml(d) {
   if (d.status === "error") {
     return "<span class='mk-chip error' data-chip='" + slug + "' title='" + draftEsc(d.detail || "error") + "'>error" + CHIP_ARROW + "</span>";
   }
-  if (d.status === "deleted") {
-    return "<span class='mk-chip deleted' data-chip='" + slug + "' title='" + draftEsc(d.detail || "queued deletion") + "'>deleted" + CHIP_ARROW + "</span>";
-  }
+  // Queued deletions carry no chip anymore (v0.6.5): the row itself is the
+  // indicator — struck-through grey title on a lightly greyed-out row.
   // The "new" chip is gone (v0.6.4): everything in this list is by
   // definition unpublished, so a per-row "new" badge carried no signal.
   return "";
@@ -2978,7 +3007,8 @@ function renderDraft() {
   for (const d of pageRows) {
     const slug = draftEsc(d.slug);
     const isCurrent = slugNow && d.slug === slugNow;
-    out.push("<div class='mk-draft-row" + (isCurrent ? " current" : "") + "' data-r='" + slug + "'>" +
+    const isDeleted = d.status === "deleted";
+    out.push("<div class='mk-draft-row" + (isCurrent ? " current" : "") + (isDeleted ? " qdel" : "") + "' data-r='" + slug + "'>" +
       "<label class='mk-draft-check'><input type='checkbox' data-c='" + slug + "'" + (draftState.checked[d.slug] ? " checked" : "") + "></label>" +
       "<span class='mk-draft-name' data-n='" + slug + "' title='" + slug + "'>" + slug + "</span>" +
       "<span class='mk-draft-tail'>" +
@@ -3005,7 +3035,9 @@ function renderDraft() {
         "<div class='mk-diff-foot'>" +
         "<span class='mk-seg' data-s='" + slug + "'>" +
         "<button data-m='content'" + (effMode === "content" ? " class='active'" : "") + (hasMeta ? "" : " title='No frontmatter on this page'") + ">Content</button>" +
-        "<button data-m='meta'" + (effMode === "meta" ? " class='active'" : "") + (hasMeta ? "" : " disabled") + ">Metadata</button>" +
+        // v0.6.5: an accent dot on the Metadata tab whenever the diff alters
+        // frontmatter. Deliberately sticky — no view-tracking to hide it.
+        "<button data-m='meta'" + (effMode === "meta" ? " class='active'" : "") + (hasMeta ? "" : " disabled") + ">Metadata" + ((hasMeta && (draftCounts(d, "meta").adds + draftCounts(d, "meta").dels) > 0) ? "<span class='mk-dot'></span>" : "") + "</button>" +
         "</span>" +
         "<label class='mk-draft-only'><input type='checkbox' data-o='" + slug + "'" + (draftState.only[d.slug] ? " checked" : "") + "><span>Only show changes</span></label>" +
         "</div></div>");
@@ -3090,7 +3122,6 @@ function draftRevertSelected() {
         for (const s of slugs) delete draftState.checked[s];
         await refreshData(true);
       } },
-      { label: "Cancel" },
     ]
   );
 }
@@ -3198,22 +3229,21 @@ function draftChipClick(slug, status) {
     }
     return;
   }
-  // Error chip: the standard dialogue, with the actions next to the OK button.
+  // Error / queued-deletion chip: the standard dialogue. v0.6.5: OK is the
+  // rightmost accent affirmative; "Open page" (when the page still exists)
+  // is the grey alternative to its left. The deleted flavor used to pass a
+  // second OK-shaped button here — that was the duplicate-OK bug.
   const d = asArr(data.drafts).find((x) => x.slug === slug);
   const detail = d && d.detail ? draftEsc(d.detail) : "The last operation on this page failed.";
   const head = status === "deleted"
     ? "<div><b>" + draftEsc(slug) + "</b> is a queued deletion.</div>"
     : "<div><b>" + draftEsc(slug) + "</b> was sent back to drafts.</div>";
-  const open = status === "deleted"
-    ? { label: "OK" } // the page no longer exists locally to open
-    : { label: "Open page", primary: true, cb: () => call("editor.navigate", slug) };
   openDialog(
     head +
     "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>" + detail + "</div>",
-    [
-      { label: "OK" },
-      open,
-    ]
+    status === "deleted"
+      ? [{ label: "OK", primary: true }]
+      : [{ label: "Open page", cb: () => call("editor.navigate", slug) }, { label: "OK", primary: true }]
   );
 }
 
@@ -3224,7 +3254,7 @@ function wireDraft() {
   const dsz = el("mk-draft-size");
   const dszDup = el("mk-draft-size-dup");
   const applySize = (v) => {
-    const n = Math.max(1, Math.min(200, parseInt(v, 10) || 5));
+    const n = Math.max(1, Math.min(200, parseInt(v, 10) || 10));
     dsz.value = String(n);
     if (dszDup) dszDup.value = String(n);
     draftState.pageSize = n;
@@ -3875,9 +3905,11 @@ mikiedi_panel_script_b = table.concat({
 "  // highlight follows navigation without a payload refresh.",
 "  syncCurrentPage();",
 "  setInterval(syncCurrentPage, 1200);",
-"  // Demo notices (fake update prompts + a long lorem ipsum) exercise the",
-"  // banner stack and the \"More\" popup. Deliberately NOT once-marked: every",
-"  // re-render re-queues them so they can be tested repeatedly.",
+"  // Demo notices (a long lorem ipsum) exercise the banner stack and the",
+"  // \"More\" popup. The fake update banner is NOT here anymore (v0.6.5): it",
+"  // and the version dot both derive from the demo release now. Deliberately",
+"  // NOT once-marked: every re-render re-queues them so they can be tested",
+"  // repeatedly.",
 "  if (data.demo_notices) {",
 "    for (const n of asArr(data.demo_notices)) {",
 "    notify(n.tone || \"info\", n.text || \"\", { id: n.id || \"demo\", html: n.html, action: n.action });",

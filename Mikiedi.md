@@ -220,6 +220,22 @@ mikiedi.call = function(payload)
     headers["Authorization"] = "Bearer " .. token
   end
   local resp = net.proxyFetch(url, { method = "POST", headers = headers, body = payload })
+  -- 0.6.3: Cadet 0.14.1 platform race. The bun app-server hop can pipeline a
+  -- forwarded request onto a gateway connection whose previous response body
+  -- is still streaming; the gateway's HTTP parser then answers a bare
+  -- "400 Bad Request" with an EMPTY body and closes the connection.
+  -- App-level 400s always carry a JSON body, so an empty one identifies the
+  -- platform race, not a bad payload. Retry on a fresh connection (the closed
+  -- one is discarded); verified live 12/07 against a concurrency repro
+  -- (h1 chunked bursts). Three attempts: under a burst even the retry can
+  -- lose the same race once.
+  local attempts = 0
+  while resp ~= nil and resp.status == 400 and (resp.body == nil or resp.body == "")
+    and attempts < 2 do
+    attempts = attempts + 1
+    mikiedi._proxy_400_retries = (mikiedi._proxy_400_retries or 0) + 1
+    resp = net.proxyFetch(url, { method = "POST", headers = headers, body = payload })
+  end
   if resp == nil then
     pcall(mikiedi.append_log, payload.op or "?", mikiedi.main_slug(payload), "error", "the bridge returned no response")
     error("Mikiedi: the bridge returned no response")
@@ -776,7 +792,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.6.2"
+local MIKIEDI_VERSION = "0.6.3"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.3 — 2026-12-07
+
+Platform-race resilience, same evening as the Cadet 0.14.1 upgrade fallout:
+
+- **Empty-body 400 retry.** Cadet 0.14.1's bun app-server hop intermittently
+  corrupts chunked HTTP/1.1 request bodies while re-proxying them to the
+  gateway (a duplicated chunked terminator; captured byte-level). The
+  gateway's HTTP parser answers a bare `400 Bad Request` with an EMPTY body
+  and closes. App-level 400s always carry a JSON body, so an empty one
+  uniquely identifies the platform race rather than a bad payload.
+  `mikiedi.call` now retries up to three attempts in that case (the closed
+  connection is discarded by the gateway's `Connection: close`), with a
+  `mikiedi._proxy_400_retries` counter. The server-side fix is the
+  gateway-forwarder shim on VPS-3 (bridge URL bypasses the app server);
+  this retry is defense-in-depth until upstream is fixed.
+- Version bumps only; no route or op-engine changes.
+
 ## 0.6.2 — 2026-12-04
 
 Wyatt's 9-item round on the Draft tab:

@@ -792,7 +792,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.6.5"
+local MIKIEDI_VERSION = "0.6.6"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -1433,7 +1433,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-chip svg { width: 9px; height: 9px; flex: 0 0 auto; }
 .mk-draft-tail { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; align-self: stretch; }
 .mk-draft-row .mk-icon { width: 18px; height: 20px; }
-.mk-draft-row .mk-icon.mk-ebtn { align-self: stretch; width: 26px; height: auto; margin: 0 -6px 0 2px; border-radius: 0; justify-content: center; }
+.mk-draft-row .mk-icon.mk-ebtn { align-self: stretch; width: 22px; height: auto; margin: 0 -6px 0 -4px; border-radius: 0; justify-content: center; }
 .mk-ebtn:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); }
 /* v0.6.5: the change-map box is rectangular (the old full-pill radius made
    its corners fight the row's pill chips), sized to sit vertically between
@@ -1445,6 +1445,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-led.add { background: var(--tone-success, #1a7f37); }
 .mk-led.del { background: var(--mk-crit, #FF0000); }
 .mk-led.mix { background: var(--subtle-color, #999); }
+.mk-led.off { background: rgba(128,128,128,.22); }
 .mk-mini { display: inline-flex; align-items: center; gap: 4px; background: none; border: none; color: var(--subtle-color, #777); font-family: inherit; font-size: 11px; cursor: pointer; padding: 2px 6px; border-radius: 4px; flex: 0 0 auto; }
 .mk-mini svg { width: 13px; height: 13px; }
 .mk-mini:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); }
@@ -2116,7 +2117,7 @@ mikiedi.help_html = function()
 <li><b>Notification banner:</b> notices appear in a strip between the tab row and the content, one at a time in priority order (close one to see the next; "+N" counts the rest). Regular notices use the accent highlighter tone; warns are school-bus yellow; critical is exact red. Notices clamp to a single line; when the full text is longer, a <code>More</code> button opens the complete notice. Clickable notices (updates, mismatches) take you to the relevant place. Anything can queue one — update availability, a SilverBullet/Cadet version mismatch, hard bridge failures.</li>
 </ul></div>]],
     [[<div><h3>Draft tab</h3><ul>
-<li><b>Changes</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync), and each row's X button reverts just that page, telling you first how many changes it will discard. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details. A queued deletion (a page deleted here that still exists in Cadet memory — publishing the selection carries the deletion, CAS-guarded) shows as its own row style instead of a chip: struck-through grey title on a lightly greyed-out row. The change map's pills split the content diff into fifths — green additions, red deletions, grey a mixed fifth (a pill rounds red or green once more than 25% of that fifth's edits are deletions or additions).</li>
+<li><b>Changes</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync), and each row's X button reverts just that page, telling you first how many changes it will discard. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details. A queued deletion (a page deleted here that still exists in Cadet memory — publishing the selection carries the deletion, CAS-guarded) shows as its own row style instead of a chip: struck-through grey title on a lightly greyed-out row. The change map's pills split the content diff into fifths — green additions, red deletions, grey a mixed fifth (a pill rounds red or green once more than 25% of that fifth's edits are deletions or additions) — all five pills are always shown, and a faint grey pill is a fifth with no changed lines.</li>
 </ul></div>]],
     [[<div><h3>History tab</h3><ul>
 <li><b>Versions</b> — the current page's recorded history; the diff viewer compares any two of the ten most recent states. Undo/redo step the Cadet copy back and forward.</li>
@@ -2865,17 +2866,17 @@ function draftRows() {
   return titleHits.concat(contentHits);
 }
 
-// v0.6.5: the change map is five vertical pills, one per fifth of the content
-// diff text. Red = >25% of the fifth's edits are deletions, green = >25% are
-// additions, grey = neither threshold crossed (a genuinely mixed fifth).
-// Fifths with no changed lines are omitted (and the whole box is skipped when
-// the content diff is empty, e.g. a frontmatter-only change).
+// v0.6.6: the change map is ALWAYS five vertical pills, one per fifth of the
+// content diff text. Red = >25% of the fifth's edits are deletions, green =
+// >25% are additions, grey = neither threshold crossed (a genuinely mixed
+// fifth), faint grey = the fifth has no changed lines (unchanged). No fifth
+// is ever hidden; rows with no content diff at all show five faint pills.
 function draftLedHtml(pills) {
-  const arr = asArr(pills).filter((v) => v && v !== "off");
-  if (!arr.length) return "";
-  let s = "<span class='mk-ledbox' title='Change map: one pill per fifth of the content diff (green = additions, red = deletions, grey = mixed)'>";
+  const arr = asArr(pills).slice(0, 5);
+  while (arr.length < 5) arr.push("off");
+  let s = "<span class='mk-ledbox' title='Change map: one pill per fifth of the content diff (green = additions, red = deletions, grey = mixed, faint = unchanged)'>";
   for (const v of arr) {
-    s += "<i class='mk-led " + (v === "add" ? "add" : v === "del" ? "del" : "mix") + "'></i>";
+    s += "<i class='mk-led " + (v === "add" ? "add" : v === "del" ? "del" : v === "mix" ? "mix" : "off") + "'></i>";
   }
   return s + "</span>";
 }

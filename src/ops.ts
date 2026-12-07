@@ -101,7 +101,7 @@ function withMutex<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-const PLUGIN_VERSION = "0.6.5";
+const PLUGIN_VERSION = "0.6.6";
 
 /**
  * v0.6.5 change-map pills (Wyatt's correction of the v0.6.4 rule): five

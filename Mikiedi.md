@@ -792,7 +792,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.6.3"
+local MIKIEDI_VERSION = "0.6.4"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -890,7 +890,8 @@ mikiedi.panel_payload = function()
       for _, p in ipairs(pResp.result.pages) do known[p.slug] = p end
       local cache = mikiedi._draft_fp_cache or {}
       local chips = mikiedi._draft_chips or {}
-      local nowfp, entries = {}, {}
+      local gone = mikiedi._draft_del_gone or {}
+      local nowfp, entries, delSent, names = {}, {}, {}, {}
       -- A page whose last bridge verdict was a DRAFT state (new / changed /
       -- conflict / error) keeps being re-sent until the bridge resolves it:
       -- "seen" must never mean "handled", or an unresolved situation would
@@ -898,6 +899,8 @@ mikiedi.panel_payload = function()
       local DRAFT_STATE = { new = true, changed = true, conflict = true, error = true }
       for _, meta in ipairs(space.listPages()) do
         local name = meta.name or meta
+        names[name] = true
+        if gone[name] then gone[name] = nil end -- page is back in the space
         if not mikiedi.is_excluded(name) and mikiedi.check_slug(name) then
           local info = known[name]
           local c = cache[name]
@@ -930,6 +933,17 @@ mikiedi.panel_payload = function()
           end
         end
       end
+      -- v0.6.4 queued deletions: pages the bridge has on file as the Cadet
+      -- state (a baseline) that no longer exist in this space. They ride the
+      -- same drafts round; the bridge answers per slug, and a "gone on both
+      -- sides" answer is remembered (keyed by the Cadet hash) so the slug
+      -- stops cycling through every sweep.
+      for slug, p in pairs(known) do
+        if p.baselined and not names[slug] and gone[slug] ~= tostring(p.hash) then
+          delSent[slug] = tostring(p.hash)
+          table.insert(entries, { slug = slug, deleted = true })
+        end
+      end
       if #entries > 0 then
         -- A-Z before sending: the bridge caps its per-row diff text at a
         -- fixed count, so a deterministic order keeps the capped rows sorted
@@ -947,13 +961,20 @@ mikiedi.panel_payload = function()
           local stillChips = {}
           for _, d in ipairs(dResp.result.pages) do
             local st = tostring(d.status or "")
-            if st == "conflict" or st == "error" then
+            if st == "conflict" or st == "error" or st == "deleted" then
               stillChips[d.slug] = true
             end
-            if st == "changed" or st == "new" or st == "conflict" or st == "error" then
+            if st == "changed" or st == "new" or st == "conflict" or st == "error" or st == "deleted" then
               table.insert(drafts, d)
             end
+            -- A queued-deletion candidate the bridge calls resolved (page is
+            -- gone on both sides, or already deleted) stops being re-sent
+            -- until Cadet's copy changes or the page returns to this space.
+            if delSent[d.slug] and (st == "unchanged" or st == "dismissed") then
+              gone[d.slug] = delSent[d.slug]
+            end
           end
+          mikiedi._draft_del_gone = gone
           -- Only replace the chip set on a SUCCESSFUL drafts round: a failed
           -- call must not erase the standing chips it never saw.
           mikiedi._draft_chips = stillChips
@@ -1066,7 +1087,7 @@ mikiedi.demo_payload = function(payload, slug)
         { type = "add", b = 2, text = "tags: [network, vpn]" },
       }) },
       contentTruncated = false, metaTruncated = false,
-      led = { "add", "del", "none", "none", "none" } },
+      pills = { "add", "del", "off", "off", "off" } },
     { slug = "tailscale-vault", status = "changed", adds = 0, dels = 3, net = -3, hasMeta = false, baselineAt = "2026-11-29T18:00:00Z",
       contentHunks = { dh(4, 4, {
         { type = "del", a = 4, text = "- vault route 10.0.6.0/24" },
@@ -1075,7 +1096,7 @@ mikiedi.demo_payload = function(payload, slug)
       }) },
       metaHunks = {},
       contentTruncated = false, metaTruncated = false,
-      led = { "none", "del", "none", "none", "none" } },
+      pills = { "del", "del", "off", "del", "off" } },
     { slug = "wyatt-kuhus", status = "conflict", adds = 1, dels = 1, net = 0, hasMeta = false, baselineAt = "2026-11-28T09:00:00Z",
       detail = "Cadet's copy and this space's copy both changed — resolve from the Conflicts tab",
       contentHunks = { dh(2, 2, {
@@ -1084,7 +1105,7 @@ mikiedi.demo_payload = function(payload, slug)
       }) },
       metaHunks = {},
       contentTruncated = false, metaTruncated = false,
-      led = { "none", "add", "none", "none", "none" } },
+      pills = { "del", "add", "off", "off", "off" } },
     { slug = "vellum-platform", status = "error", adds = 0, dels = 0, net = 0, hasMeta = true, baselineAt = "2026-11-27T12:00:00Z",
       detail = "Mikiedi: validate failed: frontmatter block is never closed (no second '---' line)",
       contentHunks = { dh(1, 1, {
@@ -1094,7 +1115,7 @@ mikiedi.demo_payload = function(payload, slug)
         { type = "del", a = 1, text = "tags: [platform]" },
       }) },
       contentTruncated = false, metaTruncated = false,
-      led = { "none", "none", "none", "none", "none" } },
+      pills = { "off", "off", "off", "off", "off" } },
     { slug = "canvas-brief", status = "changed", adds = 14, dels = 9, net = 5, hasMeta = false, baselineAt = "2026-11-26T08:00:00Z",
       contentHunks = { dh(3, 3, {
         { type = "del", a = 3, text = "The coursework brief was weekly." },
@@ -1103,7 +1124,7 @@ mikiedi.demo_payload = function(payload, slug)
       }) },
       metaHunks = {},
       contentTruncated = false, metaTruncated = false,
-      led = { "none", "del", "add", "add", "none" } },
+      pills = { "del", "add", "off", "off", "off" } },
     { slug = "aardvark-notes", status = "new", adds = 3, dels = 0, net = 3, hasMeta = false,
       contentHunks = { dh(0, 1, {
         { type = "add", b = 1, text = "# Aardvark notes" },
@@ -1112,7 +1133,7 @@ mikiedi.demo_payload = function(payload, slug)
       }) },
       metaHunks = {},
       contentTruncated = false, metaTruncated = false,
-      led = { "add", "add", "none", "none", "none" } },
+      pills = { "add", "add", "off", "add", "off" } },
     { slug = "backup-discipline", status = "changed", adds = 25, dels = 20, net = 5, hasMeta = true, baselineAt = "2026-11-25T16:00:00Z",
       contentHunks = { dh(10, 10, {
         { type = "del", a = 10, text = "Single copy on the box." },
@@ -1123,7 +1144,50 @@ mikiedi.demo_payload = function(payload, slug)
         { type = "add", b = 1, text = "tags: [backup]" },
       }) },
       contentTruncated = false, metaTruncated = false,
-      led = { "none", "none", "del", "add", "none" } },
+      pills = { "del", "add", "off", "off", "off" } },
+    -- v0.6.4 demo rows: a queued deletion, a second error flavor, and a
+    -- near-full rewrite so the grey "mix" pills have something to show.
+    { slug = "old-scratch", status = "deleted", adds = 0, dels = 5, net = -5, hasMeta = true, baselineAt = "2026-11-20T09:00:00Z",
+      detail = "Deleted from this space but still in Cadet memory. Publishing carries the deletion (CAS-guarded; Cadet's current copy is snapshotted first).",
+      contentHunks = { dh(1, 1, {
+        { type = "del", a = 1, text = "# Old scratch" },
+        { type = "del", a = 2, text = "Leftover notes from the migration." },
+        { type = "del", a = 3, text = "Nothing here is referenced anymore." },
+        { type = "del", a = 4, text = "Kept only until the next sweep." },
+        { type = "del", a = 5, text = "Safe to remove." },
+      }) },
+      metaHunks = { dh(1, 1, {
+        { type = "del", a = 1, text = "title: Old scratch" },
+      }) },
+      contentTruncated = false, metaTruncated = false,
+      pills = { "del", "del", "del", "del", "del" } },
+    { slug = "bridge-token", status = "error", adds = 2, dels = 2, net = 0, hasMeta = true, baselineAt = "2026-11-27T12:00:00Z",
+      detail = "Mikiedi: publish refused: frontmatter slug does not match the page name",
+      contentHunks = { dh(2, 2, {
+        { type = "del", a = 2, text = "slug: bridge-token-old" },
+        { type = "add", b = 2, text = "slug: bridge-token" },
+        { type = "del", a = 4, text = "Renamed in the body but not the frontmatter." },
+        { type = "add", b = 4, text = "Renamed everywhere but the frontmatter slug." },
+      }) },
+      metaHunks = { dh(1, 1, {
+        { type = "add", b = 1, text = "tags: [bridge]" },
+      }) },
+      contentTruncated = false, metaTruncated = false,
+      pills = { "del", "del", "add", "add", "off" } },
+    { slug = "weekend-plan", status = "changed", adds = 4, dels = 4, net = 0, hasMeta = false, baselineAt = "2026-12-01T18:00:00Z",
+      contentHunks = { dh(1, 1, {
+        { type = "del", a = 1, text = "Saturday: errands, then the range." },
+        { type = "add", b = 1, text = "Saturday: range first, errands after lunch." },
+        { type = "del", a = 2, text = "Sunday: buffer, nothing planned." },
+        { type = "add", b = 2, text = "Sunday: laundry and lab write-ups." },
+        { type = "del", a = 3, text = "Groceries Friday night." },
+        { type = "add", b = 3, text = "Groceries Saturday morning." },
+        { type = "del", a = 4, text = "Call the bank Monday." },
+        { type = "add", b = 4, text = "Call the bank Saturday afternoon." },
+      }) },
+      metaHunks = {},
+      contentTruncated = false, metaTruncated = false,
+      pills = { "mix", "mix", "del", "add", "mix" } },
   }
   payload.recents = {}
   return payload
@@ -1187,6 +1251,11 @@ mikiedi.panel_build = function(slot, opts)
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; height: 100%; }
 #mikiedi-root { position: relative; display: flex; flex-direction: column; height: 100%; font-family: var(--ui-font, sans-serif); font-size: 13px; color: var(--root-color, inherit); background: var(--panel-background-color, var(--root-background-color, transparent)); }
+/* v0.6.4: the hidden attribute must always win. The duplicated pager row
+   carries .mk-draft-foot { display:flex }, which outranked the browser's
+   built-in [hidden] rule, so the row showed permanently no matter what the
+   visibility logic decided (v0.6.2 item regressed). */
+#mikiedi-root [hidden] { display: none !important; }
 .mk-icon, .mk-textbtn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; background: none; border: none; color: var(--subtle-color, #777); border-radius: 4px; cursor: pointer; font-family: inherit; font-size: 12px; padding: 0; }
 .mk-icon { width: 24px; height: 24px; flex: 0 0 auto; }
 .mk-icon:hover, .mk-textbtn:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); }
@@ -1329,10 +1398,13 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-diff .hdr { color: var(--tone-info, var(--subtle-color)); padding: 1px 6px; border-top: 1px solid var(--panel-border-color, rgba(128,128,128,.15)); background: var(--subtle-background-color); }
 
 /* --- v0.6 Draft tab -------------------------------------------------------- */
-.mk-draft-head { display: flex; align-items: center; justify-content: space-between; margin: 2px 0 2px; }
-.mk-draft-title { font-weight: 600; font-size: 14px; color: var(--root-color, inherit); }
+.mk-draft-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 2px; }
+/* v0.6.4: the filter grows with the sidebar and wins over the title — the
+   title truncates first when the panel gets thin, the search stays usable. */
+.mk-draft-title { font-weight: 600; font-size: 14px; color: var(--root-color, inherit); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-draft-filterwrap { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 156px; justify-content: flex-end; }
 .mk-draft-filterlabel { color: var(--subtle-color, #777); font-size: 12px; flex: 0 0 auto; }
-.mk-draft-filter { width: 150px; height: 24px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); background: var(--root-background-color, #fff); color: var(--root-color, inherit); border-radius: var(--ui-radius-lg, 6px); padding: 0 8px; font-size: 12px; font-family: inherit; }
+.mk-draft-filter { flex: 1 1 auto; min-width: 150px; max-width: 320px; height: 24px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); background: var(--root-background-color, #fff); color: var(--root-color, inherit); border-radius: var(--ui-radius-lg, 6px); padding: 0 8px; font-size: 12px; font-family: inherit; }
 .mk-draft-filter:focus { outline: none; border-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); }
 .mk-draft-filter::placeholder { color: var(--meta-subtle-color, var(--subtle-color, #999)); }
 .mk-draft-table { border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-lg, 6px); overflow: hidden; }
@@ -1348,21 +1420,23 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-chip { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; border-radius: var(--ui-radius-pill, 999px); padding: 1px 7px; cursor: pointer; flex: 0 0 auto; border: 1px solid transparent; }
 .mk-chip.conflict { background: color-mix(in srgb, var(--mk-warn, #FFD800) 22%, transparent); color: var(--root-color, inherit); border-color: color-mix(in srgb, var(--mk-warn, #FFD800) 55%, transparent); }
 .mk-chip.error { background: color-mix(in srgb, var(--mk-crit, #FF0000) 12%, transparent); color: var(--mk-crit, #FF0000); border-color: color-mix(in srgb, var(--mk-crit, #FF0000) 40%, transparent); }
+.mk-chip.deleted { background: color-mix(in srgb, var(--mk-crit, #FF0000) 12%, transparent); color: var(--mk-crit, #FF0000); border-color: color-mix(in srgb, var(--mk-crit, #FF0000) 40%, transparent); text-decoration: line-through; }
 .mk-chip.new { background: color-mix(in srgb, var(--tone-info, #0059b8) 14%, transparent); color: var(--tone-info, var(--tone-accent, #0059b8)); border-color: color-mix(in srgb, var(--tone-info, #0059b8) 30%, transparent); }
 .mk-chip svg { width: 9px; height: 9px; flex: 0 0 auto; }
-.mk-draft-tail { display: inline-flex; align-items: center; gap: 0; flex: 0 0 auto; align-self: stretch; }
+.mk-draft-tail { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; align-self: stretch; }
 .mk-draft-row .mk-icon { width: 18px; height: 20px; }
 .mk-draft-row .mk-icon.mk-ebtn { align-self: stretch; width: 26px; height: auto; margin: 0 -6px 0 2px; border-radius: 0; justify-content: center; }
 .mk-ebtn:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); }
-.mk-ledbox { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 2px; flex: 0 0 auto; padding: 3px 5px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-pill, 999px); background: var(--subtle-background-color, rgba(128,128,128,.05)); }
-.mk-led { width: 7px; height: 3px; border-radius: 2px; background: rgba(128,128,128,.28); }
+.mk-ledbox { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 2px; flex: 0 0 auto; padding: 2px 3px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-pill, 999px); background: var(--subtle-background-color, rgba(128,128,128,.05)); }
+.mk-led { width: 4px; height: 12px; border-radius: 2px; background: rgba(128,128,128,.28); }
 .mk-led.add { background: var(--tone-success, #1a7f37); }
 .mk-led.del { background: var(--mk-crit, #FF0000); }
+.mk-led.mix { background: var(--subtle-color, #999); }
 .mk-mini { display: inline-flex; align-items: center; gap: 4px; background: none; border: none; color: var(--subtle-color, #777); font-family: inherit; font-size: 11px; cursor: pointer; padding: 2px 6px; border-radius: 4px; flex: 0 0 auto; }
 .mk-mini svg { width: 13px; height: 13px; }
 .mk-mini:hover { background: var(--subtle-background-color, rgba(128,128,128,.12)); color: var(--root-color, inherit); }
 .mk-draft-toggles { display: inline-flex; align-items: center; gap: 2px; }
-.mk-rvbtn { color: var(--subtle-color, #777); margin-left: 7px; }
+.mk-rvbtn { color: var(--subtle-color, #777); margin-left: 0; }
 .mk-rvbtn:hover { color: var(--mk-crit, #FF0000); }
 .mk-draft-diffwrap { flex: 1 1 100%; padding: 2px 4px 4px 22px; cursor: default; }
 .mk-draft-sumline { display: flex; justify-content: flex-end; align-items: center; gap: 8px; font-size: 11px; padding: 1px 2px 3px; color: var(--subtle-color, #777); }
@@ -1399,7 +1473,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-draft-sect { font-weight: 600; font-size: 14px; color: var(--root-color, inherit); margin: 4px 0 2px; }
 #mk-screen-draft .mk-draft-sect { border-top: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); margin-top: 10px; padding-top: 8px; }
 .mk-recents { border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: var(--ui-radius-lg, 6px); min-height: 90px; padding: 8px; }
-.mk-foot-danger { background: var(--tone-danger, var(--mk-crit, #FF0000)) !important; }
+.mk-foot-danger { background: var(--tone-danger, var(--mk-crit, #FF0000)) !important; color: #fff !important; }
 .mk-conflict.flash { outline: 2px solid var(--ui-accent-text-color, var(--tone-accent, #0059b8)); outline-offset: 2px; }
 
 .mk-conflict { border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
@@ -1481,7 +1555,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
     <section class="mk-screen" id="mk-screen-draft" hidden>
       <div class="mk-draft-head">
         <span class="mk-draft-title">Changes</span>
-        <span style="display:inline-flex;align-items:center;gap:6px"><span class="mk-draft-filterlabel">Filter</span><input class="mk-draft-filter" id="mk-draft-filter" type="text" placeholder="Page" spellcheck="false" autocomplete="off"></span>
+        <span class="mk-draft-filterwrap"><span class="mk-draft-filterlabel">Filter</span><input class="mk-draft-filter" id="mk-draft-filter" type="text" placeholder="Page" spellcheck="false" autocomplete="off"></span>
       </div>
       <div class="mk-draft-foot mk-draft-foot-dup" id="mk-draft-foot-dup" hidden>
         <span class="mk-draft-count">Show <input id="mk-draft-size-dup" class="mk-draft-size" type="text" inputmode="numeric" value="5"> items</span>
@@ -1898,29 +1972,67 @@ command.define {
     -- publish engine as the commands (conflicts/adopt/stale-editor behave
     -- identically); the panel refreshes its data afterwards, where published
     -- pages drop out and conflicted/error pages show their chips.
-    local slugs = {}
-    if type(args) == "table" then
-      local list = args.arrayPart or args
-      for _, s in ipairs(list) do
-        if type(s) == "string" and s ~= "" then table.insert(slugs, s) end
+    -- v0.6.4: the selection may include QUEUED DELETIONS — locally deleted
+    -- pages the bridge still has in Cadet memory. Only rows the drafts
+    -- engine itself marked status "deleted" may arrive as deletions (the
+    -- panel sends them in a separate list), and each deletion is CAS-guarded
+    -- against Cadet's live copy with a pre-image snapshot, exactly like the
+    -- manual "Mikiedi: Delete page from Cadet" command.
+    local publishList, delList = {}, {}
+    local obj = (type(args) == "table" and args.arrayPart and type(args.arrayPart[1]) == "table") and args.arrayPart[1] or (type(args) == "table" and type(args.publish) == "table" and args or nil)
+    if obj then
+      for _, s in ipairs(obj.publish or {}) do
+        if type(s) == "string" and s ~= "" then table.insert(publishList, s) end
+      end
+      for _, s in ipairs(obj.del or {}) do
+        if type(s) == "string" and s ~= "" then table.insert(delList, s) end
+      end
+    else
+      local list = (type(args) == "table" and args.arrayPart) or args
+      if type(list) == "table" then
+        for _, s in ipairs(list) do
+          if type(s) == "string" and s ~= "" then table.insert(publishList, s) end
+        end
       end
     end
-    if #slugs == 0 then return { ok = false, err = "no pages selected" } end
-    local published = 0
+    if #publishList == 0 and #delList == 0 then return { ok = false, err = "no pages selected" } end
+    local published, deleted = 0, 0
+    local errors = {}
     local ok, err = pcall(function()
       local entries = {}
-      for _, slug in ipairs(slugs) do
+      for _, slug in ipairs(publishList) do
         local okR, text = pcall(space.readPage, slug)
         if okR and type(text) == "string" then
           table.insert(entries, { slug = slug, content = text })
+        else
+          table.insert(errors, slug .. ": no local copy to publish")
         end
       end
-      if #entries == 0 then error("none of the selected pages could be read", 0) end
-      mikiedi.publish_pages(entries)
-      published = #entries
+      if #entries > 0 then
+        mikiedi.publish_pages(entries)
+        published = #entries
+      end
+      for _, slug in ipairs(delList) do
+        local okd, derr = pcall(function()
+          -- Fetch Cadet's live hash first: the delete op is CAS-guarded and
+          -- refuses without the exact current hash.
+          local pr = mikiedi.call({ op = "page", slug = slug })
+          local h = pr.result and pr.result.hash or nil
+          if h == nil then error("nothing exists in Cadet memory to delete", 0) end
+          local dr = mikiedi.call({ op = "delete", slug = slug, baseHash = h })
+          local r = dr.result and dr.result.pages and dr.result.pages[1] or nil
+          if r and r.status == "deleted" then
+            deleted = deleted + 1
+          else
+            error(tostring(r and (r.detail or (r.issues and r.issues[1])) or (dr.err or "delete refused")), 0)
+          end
+        end)
+        if not okd then table.insert(errors, slug .. ": " .. tostring(derr)) end
+      end
     end)
     if not ok then return { ok = false, err = tostring(err) } end
-    return { ok = true, published = published }
+    if #errors > 0 then return { ok = true, published = published, deleted = deleted, errors = errors } end
+    return { ok = true, published = published, deleted = deleted }
   end,
 }
 
@@ -1987,7 +2099,7 @@ mikiedi.help_html = function()
 <li><b>Notification banner:</b> notices appear in a strip between the tab row and the content, one at a time in priority order (close one to see the next; "+N" counts the rest). Regular notices use the accent highlighter tone; warns are school-bus yellow; critical is exact red. Notices clamp to a single line; when the full text is longer, a <code>More</code> button opens the complete notice. Clickable notices (updates, mismatches) take you to the relevant place. Anything can queue one — update availability, a SilverBullet/Cadet version mismatch, hard bridge failures.</li>
 </ul></div>]],
     [[<div><h3>Draft tab</h3><ul>
-<li><b>Changes</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync), and each row's undo-arrow button reverts just that page, telling you first how many changes it will discard. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details.</li>
+<li><b>Changes</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync), and each row's X button reverts just that page, telling you first how many changes it will discard. Chips mark pages a conflict or error sent back to drafts, plus queued deletions (a page deleted here that still exists in Cadet memory — publishing the selection carries the deletion, CAS-guarded): a conflict chip jumps to the Conflicts tab, an error or deleted chip opens its details. The change map's pills split the content diff into fifths — green additions, red deletions, grey a nearly-full rewrite.</li>
 </ul></div>]],
     [[<div><h3>History tab</h3><ul>
 <li><b>Versions</b> — the current page's recorded history; the diff viewer compares any two of the ten most recent states. Undo/redo step the Cadet copy back and forward.</li>
@@ -2723,12 +2835,17 @@ function draftRows() {
   return titleHits.concat(contentHits);
 }
 
-function draftLedHtml(leds) {
-  const arr = asArr(leds);
-  let s = "<span class='mk-ledbox' title='Change map: 5 bands, left to right (green = additions, red = deletions)'>";
-  for (let i = 0; i < 5; i++) {
-    const v = arr[i] || "none";
-    s += "<i class='mk-led " + (v === "add" ? "add" : v === "del" ? "del" : "") + "'></i>";
+// v0.6.4: the change map is five vertical pills, one per fifth of the content
+// diff text. Red = deletions dominate the fifth, green = additions do, grey =
+// a fifth that is nearly fully rewritten with a balanced add/del mix. Fifths
+// with no changed lines are omitted (and the whole box is skipped when the
+// content diff is empty, e.g. a frontmatter-only change).
+function draftLedHtml(pills) {
+  const arr = asArr(pills).filter((v) => v && v !== "off");
+  if (!arr.length) return "";
+  let s = "<span class='mk-ledbox' title='Change map: one pill per fifth of the content diff (green = additions, red = deletions, grey = nearly full rewrite)'>";
+  for (const v of arr) {
+    s += "<i class='mk-led " + (v === "add" ? "add" : v === "del" ? "del" : "mix") + "'></i>";
   }
   return s + "</span>";
 }
@@ -2777,9 +2894,11 @@ function draftChipHtml(d) {
   if (d.status === "error") {
     return "<span class='mk-chip error' data-chip='" + slug + "' title='" + draftEsc(d.detail || "error") + "'>error" + CHIP_ARROW + "</span>";
   }
-  if (d.status === "new") {
-    return "<span class='mk-chip new' title='Never published from this space'>new</span>";
+  if (d.status === "deleted") {
+    return "<span class='mk-chip deleted' data-chip='" + slug + "' title='" + draftEsc(d.detail || "queued deletion") + "'>deleted" + CHIP_ARROW + "</span>";
   }
+  // The "new" chip is gone (v0.6.4): everything in this list is by
+  // definition unpublished, so a per-row "new" badge carried no signal.
   return "";
 }
 
@@ -2864,8 +2983,8 @@ function renderDraft() {
       "<span class='mk-draft-name' data-n='" + slug + "' title='" + slug + "'>" + slug + "</span>" +
       "<span class='mk-draft-tail'>" +
       draftChipHtml(d) +
-      draftLedHtml(d.led) +
-      "<button class='mk-icon mk-rvbtn' data-rv='" + slug + "' title='Revert to the version on file'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8'/><path d='M3 3v5h5'/></svg></button>" +
+      draftLedHtml(d.pills) +
+      "<button class='mk-icon mk-rvbtn' data-rv='" + slug + "' title='Revert to the version on file'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M18 6 6 18M6 6l12 12'/></svg></button>" +
       "<button class='mk-icon mk-ebtn' data-e='" + slug + "' title='" + (draftState.expanded[d.slug] ? "Collapse" : "Expand") + " diff'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" + (draftState.expanded[d.slug] ? "<path d='m18 15-6-6-6 6'/>" : "<path d='m9 18 6-6-6-6'/>") + "</svg></button>" +
       "</span>" +
       "</div>");
@@ -2901,19 +3020,49 @@ function renderDraft() {
 async function draftPublishSelected() {
   const slugs = selectedSlugs();
   if (!slugs.length) return;
+  // v0.6.4: rows the drafts engine marked as queued deletions take the
+  // delete path, not the publish path — and deletions always confirm first,
+  // because publishing one removes the page from Cadet memory.
+  const bySlug = new Map(asArr(data.drafts).map((d) => [d.slug, d]));
+  const pubSlugs = [], delSlugs = [];
+  for (const s of slugs) {
+    if (((bySlug.get(s) || {}).status) === "deleted") delSlugs.push(s); else pubSlugs.push(s);
+  }
+  if (delSlugs.length) {
+    const n = delSlugs.length;
+    openDialog(
+      "<div>Publish selection: <b>" + pubSlugs.length + "</b> edit" + (pubSlugs.length === 1 ? "" : "s") + " and <b>" + n + "</b> queued deletion" + (n === 1 ? "" : "s") + ".</div>" +
+      "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>Deletions remove the page from Cadet memory. Each one is CAS-guarded: it only goes through if Cadet's page still matches what the bridge last saw, and the current copy is snapshotted first.</div>",
+      [
+        { label: "Cancel" },
+        { label: "Publish", danger: true, cb: () => draftPublishRun(pubSlugs, delSlugs) },
+      ]
+    );
+    return;
+  }
+  await draftPublishRun(pubSlugs, delSlugs);
+}
+
+async function draftPublishRun(pubSlugs, delSlugs) {
   const pub = el("mk-draft-publish");
   pub.disabled = true;
+  const total = pubSlugs.length + delSlugs.length;
   try {
-    const r = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel drafts publish", slugs));
+    const r = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel drafts publish", [{ publish: pubSlugs, del: delSlugs }]));
     if (r && r.ok === false) await call("editor.flashNotification", "Mikiedi: " + (r.err || "publish failed"));
     else {
-      const n = r && r.published != null ? r.published : slugs.length;
-      await call("editor.flashNotification", "Mikiedi: publishing " + n + " page" + (n === 1 ? "" : "s") + "…");
+      const n = r && r.published != null ? r.published : total;
+      const dn = r && r.deleted != null ? r.deleted : 0;
+      const errs = r && r.errors ? asArr(r.errors) : [];
+      let msg = "Mikiedi: publishing " + n + " page" + (n === 1 ? "" : "s");
+      if (dn) msg += ", deleting " + dn;
+      if (errs.length) msg += " — " + errs.join("; ");
+      await call("editor.flashNotification", msg + "…");
     }
   } catch (e) {
     await call("editor.flashNotification", "Mikiedi: " + (e && e.message ? e.message : "publish failed"));
   }
-  for (const s of slugs) delete draftState.checked[s];
+  for (const s of pubSlugs.concat(delSlugs)) delete draftState.checked[s];
   await refreshData(true);
 }
 
@@ -2958,11 +3107,17 @@ function draftRevertOne(slug) {
     adds += c.adds;
     dels += c.dels;
   }
-  const counts = adds || dels
-    ? "This will discard <b>+" + adds + "</b>/<b>-" + dels + "</b> draft changes."
-    : "This discards the draft changes on this page.";
+  // A queued-deletion row reverts by restoring the deleted page locally.
+  const counts = d && d.status === "deleted"
+    ? "This restores the deleted page (<b>+" + dels + "</b> lines) to this space."
+    : adds || dels
+      ? "This will discard <b>+" + adds + "</b>/<b>-" + dels + "</b> draft changes."
+      : "This discards the draft changes on this page.";
+  const head = d && d.status === "deleted"
+    ? "<div>Restore deleted <b>" + draftEsc(slug) + "</b> to this space?</div>"
+    : "<div>Revert <b>" + draftEsc(slug) + "</b> to the version on file?</div>";
   openDialog(
-    "<div>Revert <b>" + draftEsc(slug) + "</b> to the version on file?</div>" +
+    head +
     "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>" + counts + " The page returns to its pre-edit state — what SilverBullet has on file, never a sync.</div>",
     [
       { label: "Cancel" },
@@ -3046,12 +3201,18 @@ function draftChipClick(slug, status) {
   // Error chip: the standard dialogue, with the actions next to the OK button.
   const d = asArr(data.drafts).find((x) => x.slug === slug);
   const detail = d && d.detail ? draftEsc(d.detail) : "The last operation on this page failed.";
+  const head = status === "deleted"
+    ? "<div><b>" + draftEsc(slug) + "</b> is a queued deletion.</div>"
+    : "<div><b>" + draftEsc(slug) + "</b> was sent back to drafts.</div>";
+  const open = status === "deleted"
+    ? { label: "OK" } // the page no longer exists locally to open
+    : { label: "Open page", primary: true, cb: () => call("editor.navigate", slug) };
   openDialog(
-    "<div><b>" + draftEsc(slug) + "</b> was sent back to drafts.</div>" +
+    head +
     "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>" + detail + "</div>",
     [
       { label: "OK" },
-      { label: "Open page", primary: true, cb: () => call("editor.navigate", slug) },
+      open,
     ]
   );
 }

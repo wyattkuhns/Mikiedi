@@ -590,56 +590,48 @@ describe("drafts op v0.6.4: synced pages and queued deletions", () => {
     expect((res as any).result.resynced).toBe(true);
   });
 
-  test("pills split the diff into fifths with add/del/mix/off values", async () => {
+  test("pills map the diff onto fifths of the entire page (add/del/off only)", async () => {
     const d = deps();
     await call(d, { op: "publish", pages: [{ slug: "pill-a", content: page("pill-a", "P", ["test"], "One.\nTwo.\nThree.\nFour.\nFive.") }] });
     const res = await call(d, { op: "drafts", pages: [{ slug: "pill-a", content: page("pill-a", "P", ["test"], "One.\nTWO.\nThree.\nFOUR.\nFive.") }] });
     const p = (res as any).result.pages[0];
     expect(p.status).toBe("changed");
-    expect(p.pills).toHaveLength(5);
-    for (const v of p.pills) expect(["add", "del", "mix", "off"]).toContain(v);
+    expect(p.pills).toEqual(["off", "del", "del", "off", "off"]);
+    for (const v of p.pills) expect(["add", "del", "off"]).toContain(v);
   });
 
-  test("v0.6.5 pill rule: >25% of a fifth's edits rounds it red or green, no dominance needed", () => {
-    const line = (type: string, text = "x"): DiffLine => ({ type, text } as DiffLine);
+  test("v0.6.7 pill rule: fifths of the ENTIRE page, no grey state", () => {
+    const line = (type: string, text = "x", a?: number, b?: number): DiffLine =>
+      ({ type, text, ...(a != null ? { a } : {}), ...(b != null ? { b } : {}) } as DiffLine);
     const hunk = (lines: DiffLine[]): DiffHunk => ({ aStart: 1, bStart: 1, lines });
-    const fifth = (lines: DiffLine[]): DiffHunk[] => {
-      // One hunk whose lines fill exactly one fifth; four padding hunks of
-      // context so the slice boundaries land on the tested fifth.
-      const pad = () => hunk(Array.from({ length: 8 }, () => line("ctx", "c")));
-      return [pad(), pad(), hunk(lines), pad(), pad()];
-    };
-    // Pure additions / pure deletions.
-    expect(pillBands(fifth(Array.from({ length: 4 }, () => line("add"))))[2]).toBe("add");
-    expect(pillBands(fifth(Array.from({ length: 4 }, () => line("del"))))[2]).toBe("del");
-    // 3 adds + 1 del: only the positive share crosses 25% → green.
-    expect(pillBands(fifth([line("add"), line("add"), line("add"), line("del")]))[2]).toBe("add");
-    // 1 add + 3 dels: only the negative share crosses 25% → red.
-    expect(pillBands(fifth([line("add"), line("del"), line("del"), line("del")]))[2]).toBe("del");
-    // 3 adds + 5 dels: BOTH cross 25% — the larger share wins, no dominance
-    // ratio required (the v0.6.4 rule would have called this red only at ≥75%).
-    expect(pillBands(fifth([line("add"), line("add"), line("add"), line("del"), line("del"), line("del"), line("del"), line("del")]))[2]).toBe("del");
-    // Mirror image: 5 adds + 3 dels → green.
-    expect(pillBands(fifth([line("del"), line("del"), line("del"), line("add"), line("add"), line("add"), line("add"), line("add")]))[2]).toBe("add");
-    // Exact tie above both thresholds → grey.
-    expect(pillBands(fifth([line("add"), line("add"), line("del"), line("del")]))[2]).toBe("mix");
-    // Below both thresholds → grey (genuinely mixed, e.g. 1 add + 1 del).
-    expect(pillBands(fifth([line("add"), line("del")]))[2]).toBe("mix");
-    // A small balanced edit inside a mostly-unchanged fifth reads grey, not
-    // red/green: 1 add + 1 del + 6 context lines.
-    expect(pillBands(fifth([line("add"), line("del"), line("ctx"), line("ctx"), line("ctx"), line("ctx"), line("ctx"), line("ctx")]))[2]).toBe("mix");
-    // A fifth with no changed lines shows no pill at all.
-    expect(pillBands(fifth([line("ctx"), line("ctx")]))[2]).toBe("off");
-    expect(pillBands([])).toEqual([]);
-    // The whole strip still returns five values for a real diff.
-    const full = [
-      hunk([line("add"), line("del")]),
-      hunk([line("del"), line("del"), line("del"), line("del")]),
-      hunk([line("ctx")]),
-      hunk([line("add"), line("add"), line("add")]),
-      hunk([line("ctx"), line("del")]),
-    ];
-    expect(pillBands(full)).toHaveLength(5);
+    // A one-line page that is entirely new: every fifth reads green — fifths
+    // beyond the page's content inherit the page-level verdict (no "mostly
+    // unchanged" reading for tiny pages).
+    expect(pillBands([hunk([line("add", "x", undefined, 1)])], 0, 1)).toEqual(["add", "add", "add", "add", "add"]);
+    // A fully deleted 4-line page: every fifth reads red.
+    expect(pillBands([hunk([
+      line("del", "a", 1), line("del", "b", 2), line("del", "c", 3), line("del", "d", 4),
+    ])], 4, 0)).toEqual(["del", "del", "del", "del", "del"]);
+    // A 3-line page, all three lines added: fifths 2 and 4 hold no lines and
+    // inherit the page verdict (add) instead of reading unchanged.
+    expect(pillBands([hunk([
+      line("add", "a", undefined, 1), line("add", "b", undefined, 2), line("add", "c", undefined, 3),
+    ])], 0, 3)).toEqual(["add", "add", "add", "add", "add"]);
+    // Exact tie in a fifth defaults to REMOVED (no grey state): 2 adds at
+    // new lines 1-2 and 2 dels at old lines 1-2 of a 10-line page.
+    expect(pillBands([hunk([
+      line("del", "a", 1), line("del", "b", 2), line("add", "x", undefined, 1), line("add", "y", undefined, 2),
+    ])], 10, 10)).toEqual(["del", "off", "off", "off", "off"]);
+    // Majority wins per fifth: adds at new lines 1-3 map to fifths 0,0,1
+    // (green), one del at old line 5 maps to fifth 2 (red).
+    expect(pillBands([hunk([
+      line("del", "a", 5), line("add", "x", undefined, 1), line("add", "y", undefined, 2), line("add", "z", undefined, 3),
+    ])], 10, 10)).toEqual(["add", "add", "del", "off", "off"]);
+    // Localized change in a big page: one add at new line 50 of 100 lands in
+    // the middle fifth; the rest read unchanged.
+    expect(pillBands([hunk([line("add", "x", undefined, 50)])], 100, 100)).toEqual(["off", "off", "add", "off", "off"]);
+    // No content diff at all: five unchanged pills, never an empty array.
+    expect(pillBands([], 10, 10)).toEqual(["off", "off", "off", "off", "off"]);
   });
 
   test("pages op exposes the baselined flag the sweep needs", async () => {
@@ -650,5 +642,72 @@ describe("drafts op v0.6.4: synced pages and queued deletions", () => {
     const pages = (res as any).result.pages;
     expect(pages.find((x: any) => x.slug === "pg-a").baselined).toBe(true);
     expect(pages.find((x: any) => x.slug === "pg-b").baselined).toBe(false);
+  });
+});
+
+describe("draft queue ops v0.6.7 (Wyatt: draft-oriented commands)", () => {
+  test("queue adds an intent that survives unchanged content in the drafts list", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "q-a", content: page("q-a", "Q A") }] });
+    // Content matches the baseline: without the queue this page never lists.
+    const res0 = await call(d, { op: "drafts", pages: [{ slug: "q-a", content: page("q-a", "Q A") }] });
+    expect((res0 as any).result.pages[0].status).toBe("unchanged");
+    const q = await call(d, { op: "queue", slug: "q-a", action: "publish" });
+    expect(q.ok).toBe(true);
+    const res = await call(d, { op: "drafts", pages: [{ slug: "q-a", content: page("q-a", "Q A") }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("queued");
+    expect(p.detail).toMatch(/publish/i);
+    expect(p.pills).toEqual(["off", "off", "off", "off", "off"]);
+    // The queue is listable.
+    const ql = await call(d, { op: "queueList" });
+    expect((ql as any).result.queued.map((x: any) => x.slug)).toContain("q-a");
+  });
+
+  test("a page with real changes keeps its own row even when queued", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "q-b", content: page("q-b", "Q B") }] });
+    await call(d, { op: "queue", slug: "q-b", action: "publish" });
+    const res = await call(d, { op: "drafts", pages: [{ slug: "q-b", content: page("q-b", "Q B", ["test"], "Edited body.") }] });
+    const p = (res as any).result.pages[0];
+    expect(p.status).toBe("changed");
+    expect(p.adds).toBeGreaterThan(0);
+  });
+
+  test("publishing a queued page clears the queue entry (published and unchanged)", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "q-c", content: page("q-c", "Q C") }] });
+    await call(d, { op: "queue", slug: "q-c", action: "publish" });
+    // Identical republish dedupes to "unchanged" — still a settled outcome.
+    const r = await call(d, { op: "publish", pages: [{ slug: "q-c", content: page("q-c", "Q C") }] });
+    expect(["published", "unchanged"]).toContain((r as any).result.pages[0].status);
+    const res = await call(d, { op: "drafts", pages: [{ slug: "q-c", content: page("q-c", "Q C") }] });
+    expect((res as any).result.pages[0].status).toBe("unchanged");
+    const ql = await call(d, { op: "queueList" });
+    expect((ql as any).result.queued.map((x: any) => x.slug)).not.toContain("q-c");
+  });
+
+  test("unqueue drops the intent; queueing is idempotent and validates action", async () => {
+    const d = deps();
+    await call(d, { op: "queue", slug: "q-d", action: "publish" });
+    await call(d, { op: "queue", slug: "q-d", action: "publish" });
+    const ql = await call(d, { op: "queueList" });
+    expect((ql as any).result.queued).toHaveLength(1);
+    const u = await call(d, { op: "unqueue", slug: "q-d" });
+    expect((u as any).result.status).toBe("unqueued");
+    const bad = await call(d, { op: "queue", slug: "q-d", action: "delete" });
+    expect(bad.ok).toBe(false);
+    // Unqueue twice is honest about it.
+    const u2 = await call(d, { op: "unqueue", slug: "q-d" });
+    expect((u2 as any).result.status).toBe("not-queued");
+  });
+
+  test("a dismissed page that is queued lists as queued, not dismissed", async () => {
+    const d = deps();
+    await call(d, { op: "publish", pages: [{ slug: "q-e", content: page("q-e", "Q E") }] });
+    await call(d, { op: "clearDrafts", pages: [{ slug: "q-e", content: page("q-e", "Q E") }] });
+    await call(d, { op: "queue", slug: "q-e", action: "publish" });
+    const res = await call(d, { op: "drafts", pages: [{ slug: "q-e", content: page("q-e", "Q E") }] });
+    expect((res as any).result.pages[0].status).toBe("queued");
   });
 });

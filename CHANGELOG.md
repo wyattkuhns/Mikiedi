@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.6.7 — 2026-12-07
+
+Wyatt's 8-item round on the Draft tab:
+
+- **No more grey pills (items 1–2).** The change map now divides the ENTIRE
+  page into fifths, not the diff: added lines map by their position in the
+  new page, removed lines by their position in the old page, metadata
+  ignored. A fifth with changed lines is green when additions outnumber
+  deletions and red otherwise — an exact tie defaults to removed, and the
+  `mix` state is gone entirely. A fifth with no changed lines reads faint
+  (unchanged); fifths that hold no lines at all (pages shorter than five
+  lines) inherit the page-level verdict, so a one-line new page reads all
+  green. `pillBands` signature changed to `(hunks, oldCount, newCount)`.
+  Queued-deletion rows read all five pills red — the whole page is going
+  away.
+- **Draft-queue commands (item 6).** The page commands are draft-oriented
+  now: `Mikiedi: Add current page to draft` and `Mikiedi: Add page to
+  draft…` stage a page for the NEXT Publish (a new `queued` state + queue/
+  unqueue/queueList ops; a queued page always lists in the Changes list,
+  even when its content matches the baseline, and any settled publish
+  clears the entry). `Mikiedi: Queue current page for deletion` replaces
+  the do-now delete: the SilverBullet copy goes now, the Cadet deletion
+  carries when the queued-deletion row is published (same CAS-guarded
+  machinery as sweep-detected deletions).
+- **Remove button for new pages (item 5).** Pages created here but never
+  published read BOLD and carry a green + dot; their row button REMOVES the
+  page from the changes list (dismiss — the page stays in SilverBullet and
+  reappears if it changes again) instead of reverting. Queued rows unqueue
+  via the same button. `Mikiedi: Panel drafts clear` now reads the page
+  itself when the panel doesn't pass content.
+- **Highlighter dots (item 8).** A 14px circular badge sits between the
+  checkbox and the page name: highlighter green with a + for created/
+  queued rows, red with a − for queued deletions.
+- **Minus icon (item 7).** The revert/remove button's X glyph is now a
+  single horizontal stroke (`M5 12h14`) — the middle ground between the
+  undo arrow and the X.
+- **Metadata tab selector hides (item 3)** when a page has no frontmatter:
+  the expanded diff shows content only, no content/metadata segmented
+  control at all (rows with frontmatter keep both tabs).
+- **Top page selector persistence (item 4).** The duplicated show/pager row
+  stays visible as long as the list overflows its scroll box at all —
+  navigating to a far page no longer randomly hides the top selector just
+  because the bottom one happens to be in view at that scroll position.
+- Tests: `pillBands` unit tests rewritten for the new signature and
+  semantics; five new draft-queue tests. 101/101 (workspace) and 154/154
+  (clone).
+
+## 0.6.6 — 2026-12-07
+
+- **All five change-map pills always visible (Wyatt).** Rows with no content
+  diff show five faint pills instead of an empty box; an unchanged fifth is
+  faint grey (`.mk-led.off`, rgba(128,128,128,.22)) rather than missing.
+- **X→chevron spacing tightened.** `.mk-ebtn` narrowed 26→22px with -4px
+  margin, glyph gap 17→7px to match the ledbox→X rhythm; the right-edge
+  hit-area stretch is kept.
+
 ## 0.6.5 — 2026-12-07
 
 Wyatt's 10-item round on the v0.6.4 Draft tab:

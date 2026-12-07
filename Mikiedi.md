@@ -14,10 +14,10 @@ Commands (command palette):
 | Command | What it does |
 | --- | --- |
 | `Mikiedi: Pull all pages from Cadet` | Fetch the whole memory store into this space (real slugs); local edits are never overwritten |
-| `Mikiedi: Publish current page` | Validates and publishes this page into Cadet memory |
-| `Mikiedi: Publish pages…` | Pick a page to publish |
+| `Mikiedi: Add current page to draft` | Stage this page for the next Publish (draft queue; publish from the panel) |
+| `Mikiedi: Add page to draft…` | Pick a page to stage for the next Publish |
 | `Mikiedi: Refresh from Cadet` | Pull the canonical version of this page, with conflict safety |
-| `Mikiedi: Delete page from Cadet` | CAS-guarded deletion of this page from Cadet memory, with confirmations |
+| `Mikiedi: Queue current page for deletion` | Queue this page for deletion: the SilverBullet copy goes now, the Cadet deletion carries on the next Publish (CAS-guarded) |
 | `Mikiedi: Resolve conflict` | Keep Cadet's version or publish this space's version for a recorded conflict |
 | `Mikiedi: Show panel` | The sidebar panel: Draft + History + Conflicts tabs, draft publishing/reverting, version history with diffs, undo/redo, Settings / Help / Changelog screens, dock switcher (left / right sidebar), live sync indicator — also a top-bar button (M) that toggles the panel open and closed |
 | `Mikiedi: Toggle demo data` | TEMPORARY (v0.5.2): fills the panel with fake log rows, conflicts, versions, diffs and a release so every layout and notification dot can be reviewed without bridge traffic |
@@ -364,7 +364,7 @@ mikiedi.publish_pages = function(entries)
 end
 
 command.define {
-  name = "Mikiedi: Publish current page",
+  name = "Mikiedi: Add current page to draft",
   run = function()
     local ok, err = pcall(function()
       local name = editor.getCurrentPage()
@@ -395,14 +395,23 @@ command.define {
           end
         end
       end
-      mikiedi.publish_pages({ { slug = name, content = text } })
+      -- v0.6.7 (Wyatt): the page-related commands are draft-oriented now —
+      -- this STAGES the page for the next Publish instead of publishing
+      -- immediately. The Changes list carries the queued row; the panel's
+      -- Publish button (or per-row publish) sends it.
+      local resp = mikiedi.call({ op = "queue", slug = name, action = "publish" })
+      if resp.ok and resp.result and resp.result.status == "queued" then
+        editor.flashNotification("Mikiedi: '" .. name .. "' added to the draft queue — it shows in the Changes list; Publish carries it.")
+      else
+        editor.alert("Mikiedi queue failed: " .. tostring(resp.error or "unknown"))
+      end
     end)
     if not ok then editor.alert("Mikiedi error: " .. tostring(err)) end
   end,
 }
 
 command.define {
-  name = "Mikiedi: Publish pages…",
+  name = "Mikiedi: Add page to draft…",
   run = function()
     local ok, err = pcall(function()
       local options = {}
@@ -422,7 +431,14 @@ command.define {
       local picked = editor.filterBox("Publish page:", options, "Only pages with valid Cadet slugs are listed")
       if picked == nil then return end
       local text = space.readPage(picked.value)
-      mikiedi.publish_pages({ { slug = picked.value, content = text } })
+      -- v0.6.7 (Wyatt): draft-oriented — stage the picked page for the next
+      -- Publish instead of publishing it now.
+      local resp = mikiedi.call({ op = "queue", slug = picked.value, action = "publish" })
+      if resp.ok and resp.result and resp.result.status == "queued" then
+        editor.flashNotification("Mikiedi: '" .. picked.value .. "' added to the draft queue — it shows in the Changes list; Publish carries it.")
+      else
+        editor.alert("Mikiedi queue failed: " .. tostring(resp.error or "unknown"))
+      end
     end)
     if not ok then editor.alert("Mikiedi error: " .. tostring(err)) end
   end,
@@ -536,8 +552,14 @@ command.define {
 }
 
 command.define {
-  name = "Mikiedi: Delete page from Cadet",
+  name = "Mikiedi: Queue current page for deletion",
   run = function()
+    -- v0.6.7 (Wyatt): draft-oriented — the command QUEUES a deletion instead
+    -- of deleting from Cadet memory now. Deleting the SilverBullet copy IS
+    -- the queue: the sweep turns it into a queued-deletion row, and
+    -- publishing that row carries the deletion (CAS-guarded, pre-image
+    -- snapshotted). The row's minus button restores the page if this was a
+    -- mistake.
     local ok, err = pcall(function()
       local name = editor.getCurrentPage()
       if mikiedi.is_excluded(name) then
@@ -549,36 +571,21 @@ command.define {
         editor.alert(why)
         return
       end
-      if not editor.confirm("DELETE '" .. name .. "' from Cadet memory?\n\nThis is guarded: it only goes through if Cadet's page still matches what the bridge last saw, and the previous version is snapshotted on the Cadet side before deletion. The SilverBullet copy is asked about separately.", { destructive = true }) then
-        return
-      end
       local pageResp = mikiedi.call({ op = "page", slug = name })
-      local hash = pageResp.result.hash
-      if hash == nil then
-        if editor.confirm("This page does not exist in Cadet memory. Delete the SilverBullet copy?", { destructive = true }) then
-          space.deletePage(name)
-          editor.flashNotification("Mikiedi: local copy deleted (nothing existed in Cadet).")
-        end
+      local inCadet = pageResp.ok and pageResp.result and pageResp.result.hash ~= nil
+      local msg
+      if inCadet then
+        msg = "Queue '" .. name .. "' for deletion from Cadet memory?\n\nThe SilverBullet copy is deleted now; the deletion carries to Cadet memory when you Publish the queued-deletion row in the panel (CAS-guarded: it only goes through if Cadet's page still matches what the bridge last saw, and the previous version is snapshotted first). Cancel keeps everything."
+      else
+        msg = "This page does not exist in Cadet memory. Delete the SilverBullet copy? Nothing carries to Cadet."
+      end
+      if not editor.confirm(msg, { destructive = true }) then
         return
       end
-      local payload = { op = "delete", slug = name, baseHash = hash }
-      local rf = mikiedi.refresh_flag()
-      if rf ~= nil then payload.refresh = rf end
-      local resp = mikiedi.call(payload)
-      local r = resp.result.pages[1]
-      if r.status == "deleted" then
-        editor.flashNotification("Mikiedi: '" .. name .. "' deleted from Cadet memory." .. mikiedi.describe_refresh(resp.result.refresh))
-        if editor.confirm("Also delete the SilverBullet copy of '" .. name .. "'?", { destructive = true }) then
-          space.deletePage(name)
-        end
-      elseif r.status == "conflict" then
-        local pr = mikiedi.call({ op = "page", slug = name })
-        r.cadetContent = pr.result.content
-        local cp = mikiedi.conflict_page(name, r, editor.getText())
-        editor.alert("Mikiedi: Cadet's copy changed since the bridge last saw it — deletion refused, nothing was deleted. Conflict page: " .. cp)
-      else
-        editor.alert("Mikiedi delete result: " .. r.status .. " — " .. tostring(r.detail))
-      end
+      space.deletePage(name)
+      editor.flashNotification(inCadet
+        and "Mikiedi: '" .. name .. "' queued for deletion — publish the queued-deletion row in the panel to carry it to Cadet."
+        or "Mikiedi: local copy deleted (nothing existed in Cadet).")
     end)
     if not ok then editor.alert("Mikiedi error: " .. tostring(err)) end
   end,
@@ -747,9 +754,9 @@ mikiedi.ensure_help = function()
       "## Commands",
       "",
       "- **Mikiedi: Pull all pages from Cadet** — fetch the whole store into this space (local edits never overwritten).",
-      "- **Mikiedi: Publish current page / Publish pages…** — validated, CAS-guarded publish.",
+      "- **Mikiedi: Add current page to draft / Add page to draft…** — stage pages for the next Publish (draft queue).",
       "- **Mikiedi: Refresh from Cadet** — pull the canonical version with conflict safety.",
-      "- **Mikiedi: Delete page from Cadet** — CAS-guarded deletion, pre-image kept.",
+      "- **Mikiedi: Queue current page for deletion** — delete the local copy now; the Cadet deletion carries on the next Publish (CAS-guarded, pre-image kept).",
       "- **Mikiedi: Resolve conflict** — keep Cadet's or publish this space's version.",
       "- **Mikiedi: Show panel** — the log/version panel: recent operations with timestamps,",
       "  git-style diffs between versions, undo/redo, click-through to pages.",
@@ -792,7 +799,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.6.6"
+local MIKIEDI_VERSION = "0.6.7"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -891,6 +898,14 @@ mikiedi.panel_payload = function()
       local cache = mikiedi._draft_fp_cache or {}
       local chips = mikiedi._draft_chips or {}
       local gone = mikiedi._draft_del_gone or {}
+      -- v0.6.7 draft queue (Wyatt): pages the user explicitly added to the
+      -- draft workflow are ALWAYS candidates — the queued row must survive
+      -- even when its content matches the baseline.
+      local queued = {}
+      local okQ, qResp = pcall(mikiedi.call, { op = "queueList" })
+      if okQ and qResp.result and type(qResp.result.queued) == "table" then
+        for _, q in ipairs(qResp.result.queued) do queued[q.slug] = true end
+      end
       local nowfp, entries, delSent, names = {}, {}, {}, {}
       -- A page whose last bridge verdict was a DRAFT state (new / changed /
       -- conflict / error) keeps being re-sent until the bridge resolves it:
@@ -920,6 +935,8 @@ mikiedi.panel_payload = function()
               changed = true
             elseif chips[name] then
               changed = true -- conflict/error chip still standing
+            elseif queued[name] then
+              changed = true -- v0.6.7: queued pages always re-verify
             elseif c == nil then
               changed = true -- first look at this page since the env booted
             elseif c.fp ~= fp then
@@ -1148,7 +1165,8 @@ mikiedi.demo_payload = function(payload, slug)
       contentTruncated = false, metaTruncated = false,
       pills = { "del", "add", "off", "off", "off" } },
     -- v0.6.4 demo rows: a queued deletion, a second error flavor, and a
-    -- near-full rewrite so the grey "mix" pills have something to show.
+    -- full-page rewrite so the red/green pill alternation has something to
+    -- show.
     { slug = "old-scratch", status = "deleted", adds = 0, dels = 5, net = -5, hasMeta = true, baselineAt = "2026-11-20T09:00:00Z",
       detail = "Deleted from this space but still in Cadet memory. Publishing carries the deletion (CAS-guarded; Cadet's current copy is snapshotted first).",
       contentHunks = { dh(1, 1, {
@@ -1189,7 +1207,7 @@ mikiedi.demo_payload = function(payload, slug)
       }) },
       metaHunks = {},
       contentTruncated = false, metaTruncated = false,
-      pills = { "mix", "mix", "del", "add", "mix" } },
+      pills = { "del", "add", "del", "add", "del" } },
   }
   payload.recents = {}
   return payload
@@ -1424,6 +1442,13 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-draft-check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; flex: 0 0 auto; }
 .mk-draft-check input { accent-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); margin: 0; }
 .mk-draft-name { flex: 1 1 auto; font-size: 12.5px; color: var(--root-color, inherit); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* v0.6.7 (Wyatt): pages created here but never published read bold, and
+   created/queued rows carry a highlighter dot (+ green, − red) between the
+   checkbox and the name. */
+.mk-draft-row.mk-new .mk-draft-name { font-weight: 700; }
+.mk-dotbadge { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%; flex: 0 0 auto; font-size: 11px; font-weight: 700; line-height: 1; }
+.mk-dotbadge.add { background: rgba(124,252,0,.35); color: #1a7f37; }
+.mk-dotbadge.del { background: rgba(255,80,80,.28); color: #c62828; }
 .mk-draft-name:hover { text-decoration: underline; text-decoration-color: var(--subtle-color, #999); }
 .mk-draft-selinfo { color: var(--meta-color, #999); font-size: 11px; }
 .mk-chip { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; border-radius: var(--ui-radius-pill, 999px); padding: 1px 7px; cursor: pointer; flex: 0 0 auto; border: 1px solid transparent; }
@@ -1444,7 +1469,6 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-led { width: 3.5px; height: 11px; border-radius: 2px; background: rgba(128,128,128,.28); }
 .mk-led.add { background: var(--tone-success, #1a7f37); }
 .mk-led.del { background: var(--mk-crit, #FF0000); }
-.mk-led.mix { background: var(--subtle-color, #999); }
 .mk-led.off { background: rgba(128,128,128,.22); }
 .mk-mini { display: inline-flex; align-items: center; gap: 4px; background: none; border: none; color: var(--subtle-color, #777); font-family: inherit; font-size: 11px; cursor: pointer; padding: 2px 6px; border-radius: 4px; flex: 0 0 auto; }
 .mk-mini svg { width: 13px; height: 13px; }
@@ -1995,7 +2019,7 @@ command.define {
     -- engine itself marked status "deleted" may arrive as deletions (the
     -- panel sends them in a separate list), and each deletion is CAS-guarded
     -- against Cadet's live copy with a pre-image snapshot, exactly like the
-    -- manual "Mikiedi: Delete page from Cadet" command.
+    -- deletions queued by "Mikiedi: Queue current page for deletion".
     local publishList, delList = {}, {}
     local obj = (type(args) == "table" and args.arrayPart and type(args.arrayPart[1]) == "table") and args.arrayPart[1] or (type(args) == "table" and type(args.publish) == "table" and args or nil)
     if obj then
@@ -2091,7 +2115,9 @@ command.define {
   hide = true,
   run = function(args)
     -- v0.6 Draft tab clear (X): hide one draft row until its content changes
-    -- again. Nothing is written, published or adopted.
+    -- again. Nothing is written, published or adopted. v0.6.7: also the
+    -- REMOVE action for new rows — when the panel doesn't pass content, read
+    -- the page here so the dismissal hash matches what's on file.
     local slug, content = "", nil
     if type(args) == "table" then
       local a1 = args[1] or (args.arrayPart and args.arrayPart[1]) or ""
@@ -2099,9 +2125,33 @@ command.define {
       slug = tostring(a1)
       if type(a2) == "string" then content = a2 end
     end
-    if slug == "" or content == nil then return { ok = false, err = "no draft row given" } end
+    if slug == "" then return { ok = false, err = "no draft row given" } end
+    if content == nil then
+      local okR, text = pcall(space.readPage, slug)
+      if okR and type(text) == "string" then content = text end
+    end
+    if content == nil then return { ok = false, err = "no draft row content" } end
     local ok, err = pcall(function()
       mikiedi.call({ op = "clearDrafts", pages = { { slug = slug, content = content } } })
+    end)
+    if not ok then return { ok = false, err = tostring(err) } end
+    return { ok = true }
+  end,
+}
+
+command.define {
+  name = "Mikiedi: Panel drafts unqueue",
+  hide = true,
+  run = function(args)
+    -- v0.6.7: drop a page's draft-queue entry (the queued row's remove
+    -- button). Nothing is written, published or adopted.
+    local slug = ""
+    if type(args) == "table" then
+      slug = tostring(args[1] or (args.arrayPart and args.arrayPart[1]) or "")
+    end
+    if slug == "" then return { ok = false, err = "no draft row given" } end
+    local ok, err = pcall(function()
+      mikiedi.call({ op = "unqueue", slug = slug })
     end)
     if not ok then return { ok = false, err = tostring(err) } end
     return { ok = true }
@@ -2117,7 +2167,7 @@ mikiedi.help_html = function()
 <li><b>Notification banner:</b> notices appear in a strip between the tab row and the content, one at a time in priority order (close one to see the next; "+N" counts the rest). Regular notices use the accent highlighter tone; warns are school-bus yellow; critical is exact red. Notices clamp to a single line; when the full text is longer, a <code>More</code> button opens the complete notice. Clickable notices (updates, mismatches) take you to the relevant place. Anything can queue one — update availability, a SilverBullet/Cadet version mismatch, hard bridge failures.</li>
 </ul></div>]],
     [[<div><h3>Draft tab</h3><ul>
-<li><b>Changes</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync), and each row's X button reverts just that page, telling you first how many changes it will discard. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details. A queued deletion (a page deleted here that still exists in Cadet memory — publishing the selection carries the deletion, CAS-guarded) shows as its own row style instead of a chip: struck-through grey title on a lightly greyed-out row. The change map's pills split the content diff into fifths — green additions, red deletions, grey a mixed fifth (a pill rounds red or green once more than 25% of that fifth's edits are deletions or additions) — all five pills are always shown, and a faint grey pill is a fifth with no changed lines.</li>
+<li><b>Changes</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync), and each row's minus button reverts just that page, telling you first how many changes it will discard. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details. A queued deletion (a page deleted here that still exists in Cadet memory — publishing the selection carries the deletion, CAS-guarded) shows as its own row style instead of a chip: struck-through grey title on a lightly greyed-out row with a red − dot. Pages created here but never published read bold and carry a green + dot; their row button <b>removes</b> the page from the changes list instead of reverting (the page stays in SilverBullet and reappears if it changes again). The change map's pills divide the whole page into fifths, metadata ignored — green where additions dominate, red where deletions dominate (an exact tie counts as removed; there is no grey state), faint grey where nothing changed — and fifths beyond a very short page's content inherit the page's overall verdict, so a one-line new page reads all green. An expanded row whose page has no frontmatter shows no content/metadata tab selector at all, and the top page selector stays visible as long as the list is long enough to call for it, however far you page.</li>
 </ul></div>]],
     [[<div><h3>History tab</h3><ul>
 <li><b>Versions</b> — the current page's recorded history; the diff viewer compares any two of the ten most recent states. Undo/redo step the Cadet copy back and forward.</li>
@@ -2125,9 +2175,9 @@ mikiedi.help_html = function()
 </ul></div>]],
     [[<div><h3>Commands</h3><ul>
 <li><code>Mikiedi: Pull all pages from Cadet</code> — fetch the whole store into this space (local edits never overwritten).</li>
-<li><code>Mikiedi: Publish current page</code> / <code>Publish pages…</code> — validated, CAS-guarded publish.</li>
+<li><code>Mikiedi: Add current page to draft</code> / <code>Add page to draft…</code> — stage pages for the next Publish (draft queue).</li>
 <li><code>Mikiedi: Refresh from Cadet</code> — pull the canonical version with conflict safety.</li>
-<li><code>Mikiedi: Delete page from Cadet</code> — CAS-guarded deletion, pre-image kept.</li>
+<li><code>Mikiedi: Queue current page for deletion</code> — delete the local copy now; the Cadet deletion carries on the next Publish (CAS-guarded, pre-image kept).</li>
 <li><code>Mikiedi: Apply retention now</code> — prune the Cadet-side log and versions per Settings.</li>
 <li><code>Mikiedi: Status</code> / <code>Mikiedi: Adopt Cadet state</code> — sync diagnostics and baseline recording.</li>
 </ul></div>]],
@@ -2866,17 +2916,18 @@ function draftRows() {
   return titleHits.concat(contentHits);
 }
 
-// v0.6.6: the change map is ALWAYS five vertical pills, one per fifth of the
-// content diff text. Red = >25% of the fifth's edits are deletions, green =
-// >25% are additions, grey = neither threshold crossed (a genuinely mixed
-// fifth), faint grey = the fifth has no changed lines (unchanged). No fifth
-// is ever hidden; rows with no content diff at all show five faint pills.
+// v0.6.7: the change map is ALWAYS five vertical pills, one per FIFTH OF THE
+// ENTIRE PAGE (the engine maps adds by new-page position and dels by
+// old-page position; metadata is ignored). Only three states exist now:
+// green = additions dominate, red = deletions dominate (a tie defaults to
+// removed), faint grey = unchanged. No grey/mixed state any more; rows with
+// no content diff at all show five faint pills.
 function draftLedHtml(pills) {
   const arr = asArr(pills).slice(0, 5);
   while (arr.length < 5) arr.push("off");
-  let s = "<span class='mk-ledbox' title='Change map: one pill per fifth of the content diff (green = additions, red = deletions, grey = mixed, faint = unchanged)'>";
+  let s = "<span class='mk-ledbox' title='Change map: one pill per fifth of the page (green = additions, red = deletions, faint = unchanged)'>";
   for (const v of arr) {
-    s += "<i class='mk-led " + (v === "add" ? "add" : v === "del" ? "del" : v === "mix" ? "mix" : "off") + "'></i>";
+    s += "<i class='mk-led " + (v === "add" ? "add" : v === "del" ? "del" : "off") + "'></i>";
   }
   return s + "</span>";
 }
@@ -2977,10 +3028,14 @@ function updateDraftDupRow() {
   if (!dup || !body || !foot) { if (dup) dup.hidden = true; return; }
   if ((data.settings || {}).draftDupAlways) { dup.hidden = false; return; }
   // Viewport-coordinate test, so it tracks the live scroll position: the top
-  // selector appears exactly when the bottom one is out of view.
+  // selector appears exactly when the bottom one is out of view. v0.6.7
+  // (Wyatt): it also STAYS once the list overflows its scroll box at all —
+  // as long as any page's length calls for it, navigating to a far page
+  // never randomly hides the top selector just because the bottom one
+  // happens to be in view at that scroll position.
   const br = body.getBoundingClientRect();
   const fr = foot.getBoundingClientRect();
-  dup.hidden = !(fr.bottom > br.bottom + 2);
+  dup.hidden = !(fr.bottom > br.bottom + 2 || body.scrollHeight > body.clientHeight + 2);
 }
 
 function renderDraft() {
@@ -3009,13 +3064,25 @@ function renderDraft() {
     const slug = draftEsc(d.slug);
     const isCurrent = slugNow && d.slug === slugNow;
     const isDeleted = d.status === "deleted";
-    out.push("<div class='mk-draft-row" + (isCurrent ? " current" : "") + (isDeleted ? " qdel" : "") + "' data-r='" + slug + "'>" +
+    const isNew = d.status === "new";
+    const isQueued = d.status === "queued";
+    // v0.6.7 row badges (Wyatt): a highlighter-green dot with a + marks
+    // pages created here but never published (and queued adds); a red dot
+    // with a − marks queued deletions. Sits between the checkbox and name.
+    const dot = isDeleted
+      ? "<span class='mk-dotbadge del' title='Queued for deletion — publishing this row removes it from Cadet memory'>&minus;</span>"
+      : (isNew || isQueued)
+        ? "<span class='mk-dotbadge add' title='" + (isNew ? "Created here — never published to Cadet memory" : "Queued for publish") + "'>+</span>"
+        : "";
+    const rvTitle = isNew ? "Remove from the changes list" : isDeleted ? "Restore the deleted page" : isQueued ? "Remove from the draft queue" : "Revert to the version on file";
+    out.push("<div class='mk-draft-row" + (isCurrent ? " current" : "") + (isDeleted ? " qdel" : "") + (isNew ? " mk-new" : "") + (isQueued ? " mk-queued" : "") + "' data-r='" + slug + "'>" +
       "<label class='mk-draft-check'><input type='checkbox' data-c='" + slug + "'" + (draftState.checked[d.slug] ? " checked" : "") + "></label>" +
+      dot +
       "<span class='mk-draft-name' data-n='" + slug + "' title='" + slug + "'>" + slug + "</span>" +
       "<span class='mk-draft-tail'>" +
       draftChipHtml(d) +
       draftLedHtml(d.pills) +
-      "<button class='mk-icon mk-rvbtn' data-rv='" + slug + "' title='Revert to the version on file'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M18 6 6 18M6 6l12 12'/></svg></button>" +
+      "<button class='mk-icon mk-rvbtn' data-rv='" + slug + "' title='" + rvTitle + "'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M5 12h14'/></svg></button>" +
       "<button class='mk-icon mk-ebtn' data-e='" + slug + "' title='" + (draftState.expanded[d.slug] ? "Collapse" : "Expand") + " diff'><svg viewBox='0 0 24 24' width='13' height='13' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" + (draftState.expanded[d.slug] ? "<path d='m18 15-6-6-6 6'/>" : "<path d='m9 18 6-6-6-6'/>") + "</svg></button>" +
       "</span>" +
       "</div>");
@@ -3034,12 +3101,16 @@ function renderDraft() {
         "</span></div>" +
         "<div class='mk-diff2' data-d='" + slug + "' style='height:" + h + "px'>" + draftDiffHtml(d, effMode) + "</div>" +
         "<div class='mk-diff-foot'>" +
-        "<span class='mk-seg' data-s='" + slug + "'>" +
-        "<button data-m='content'" + (effMode === "content" ? " class='active'" : "") + (hasMeta ? "" : " title='No frontmatter on this page'") + ">Content</button>" +
-        // v0.6.5: an accent dot on the Metadata tab whenever the diff alters
-        // frontmatter. Deliberately sticky — no view-tracking to hide it.
-        "<button data-m='meta'" + (effMode === "meta" ? " class='active'" : "") + (hasMeta ? "" : " disabled") + ">Metadata" + ((hasMeta && (draftCounts(d, "meta").adds + draftCounts(d, "meta").dels) > 0) ? "<span class='mk-dot'></span>" : "") + "</button>" +
-        "</span>" +
+        // v0.6.7 (Wyatt): a page with no frontmatter gets no tab selector at
+        // all — the content diff is the only view there is.
+        (hasMeta
+          ? "<span class='mk-seg' data-s='" + slug + "'>" +
+          "<button data-m='content'" + (effMode === "content" ? " class='active'" : "") + ">Content</button>" +
+          // v0.6.5: an accent dot on the Metadata tab whenever the diff alters
+          // frontmatter. Deliberately sticky — no view-tracking to hide it.
+          "<button data-m='meta'" + (effMode === "meta" ? " class='active'" : "") + ">Metadata" + ((draftCounts(d, "meta").adds + draftCounts(d, "meta").dels) > 0 ? "<span class='mk-dot'></span>" : "") + "</button>" +
+          "</span>"
+          : "") +
         "<label class='mk-draft-only'><input type='checkbox' data-o='" + slug + "'" + (draftState.only[d.slug] ? " checked" : "") + "><span>Only show changes</span></label>" +
         "</div></div>");
     }
@@ -3163,6 +3234,37 @@ function draftRevertOne(slug) {
           }
         } catch (e) {
           await call("editor.flashNotification", "Mikiedi: " + (e && e.message ? e.message : "revert failed"));
+        }
+        delete draftState.checked[slug];
+        await refreshData(true);
+      } },
+    ]
+  );
+}
+
+// v0.6.7 (Wyatt): the button next to the chevron means REMOVE for pages
+// created here but never published, and UNQUEUE for pages added to the
+// draft queue. Remove tells Mikiedi the page isn't part of the memory after
+// all: the row is dismissed (it returns if the page changes again) and the
+// SilverBullet page stays untouched. Unqueue drops the queue intent.
+function draftRemoveOne(slug, status) {
+  const queued = status === "queued";
+  openDialog(
+    queued
+      ? "<div>Remove <b>" + draftEsc(slug) + "</b> from the draft queue?</div>" +
+        "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>The page stops being queued for publish. Nothing is written or deleted.</div>"
+      : "<div>Remove <b>" + draftEsc(slug) + "</b> from the changes list?</div>" +
+        "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>The page stays in SilverBullet untouched — this only tells Mikiedi it isn't part of the memory. If the page changes again it reappears here.</div>",
+    [
+      { label: "Cancel" },
+      { label: "Remove", danger: true, cb: async () => {
+        try {
+          const cmd = queued ? "Mikiedi: Panel drafts unqueue" : "Mikiedi: Panel drafts clear";
+          const r = fixArr(await call("editor.invokeCommand", cmd, [slug]));
+          if (r && r.ok === false) await call("editor.flashNotification", "Mikiedi: " + (r.err || "remove failed"));
+          else await call("editor.flashNotification", "Mikiedi: removed '" + slug + "'" + (queued ? " from the draft queue" : " from the changes list"));
+        } catch (e) {
+          await call("editor.flashNotification", "Mikiedi: " + (e && e.message ? e.message : "remove failed"));
         }
         delete draftState.checked[slug];
         await refreshData(true);
@@ -3320,7 +3422,16 @@ function wireDraft() {
       return;
     }
     const slug = t.dataset.e || t.dataset.rv || t.dataset.chip || t.dataset.n || t.dataset.r;
-    if (t.dataset.rv) { draftRevertOne(slug); return; }
+    if (t.dataset.rv) {
+      // v0.6.7: the same button now means three things — revert for changed
+      // rows, REMOVE (dismiss) for pages created here but never published,
+      // and unqueue for queued pages.
+      const rd = asArr(data.drafts).find((x) => x.slug === t.dataset.rv);
+      const st = rd ? rd.status : "";
+      if (st === "new" || st === "queued") draftRemoveOne(t.dataset.rv, st);
+      else draftRevertOne(t.dataset.rv);
+      return;
+    }
     if (t.dataset.chip) {
       const d = asArr(data.drafts).find((x) => x.slug === slug);
       draftChipClick(slug, d ? d.status : "error");

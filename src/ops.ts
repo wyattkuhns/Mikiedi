@@ -31,7 +31,7 @@ import { isRootSlug } from "./roots.ts";
 import { OpLock } from "./lock.ts";
 import { parseRetention, applyRetention, type Retention, type PruneReport } from "./retention.ts";
 import { recordVersion, readVersionIndex, readVersionContent, findVersionByHash, type VersionEntry } from "./versions.ts";
-import { diffContents, type DiffHunk, type DiffLine } from "./diff.ts";
+import { diffContents, type DiffHunk } from "./diff.ts";
 
 export interface BridgeDeps {
   config: ResolvedConfig;
@@ -101,42 +101,45 @@ function withMutex<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-const PLUGIN_VERSION = "0.6.6";
+const PLUGIN_VERSION = "0.6.7";
 
 /**
- * v0.6.5 change-map pills (Wyatt's correction of the v0.6.4 rule): five
- * vertical pills, one per fifth of the diff text (hunk order, context lines
- * included in the slicing). The 25% threshold runs over the fifth's CHANGED
- * lines only — a fifth rounds green when >25% of its edits are additions and
- * red when >25% are deletions; neither dominance nor a near-full rewrite is
- * required, so a small mixed edit inside a large page can still read grey.
- * When both colors cross 25% the larger share wins (an exact tie stays grey);
- * below both thresholds the fifth is genuinely mixed → grey. A fifth with no
- * changed lines shows no pill at all.
+ * v0.6.7 change-map pills (Wyatt's round): five pills, one per FIFTH OF THE
+ * ENTIRE PAGE — not of the diff. Added lines map by their position in the
+ * new page, removed lines by their position in the old page. The grey state
+ * is GONE: a fifth with changed lines is green when adds outnumber dels and
+ * red otherwise (an exact tie defaults to removed). A fifth with no changed
+ * lines is unchanged (faint). Fifths that hold no lines at all — pages
+ * smaller than five lines — inherit the page-level verdict, so a one-line
+ * new page reads green across all five pills instead of one green pill and
+ * four faint ones. Metadata is ignored: the map runs over the content body.
  */
-export function pillBands(hunks: DiffHunk[]): string[] {
-  const lines: DiffLine[] = [];
-  for (const h of hunks) for (const l of h.lines) lines.push(l);
-  const total = lines.length;
-  if (total === 0) return [];
+export function pillBands(hunks: DiffHunk[], oldCount: number, newCount: number): string[] {
+  const fifthOf = (pos: number, count: number): number =>
+    count <= 0 ? -1 : Math.min(4, Math.floor(((pos - 1) / count) * 5));
+  // A fifth contains page lines only when the page has at least one line in
+  // its range — for pages shorter than five lines some fifths stay empty.
+  const hasLines = (fifth: number, count: number): boolean => {
+    if (count >= 5) return true;
+    for (let p = 1; p <= count; p++) if (fifthOf(p, count) === fifth) return true;
+    return false;
+  };
   const slices = [0, 1, 2, 3, 4].map(() => ({ add: 0, del: 0 }));
-  lines.forEach((l, i) => {
-    const s = slices[Math.min(4, Math.floor((i / total) * 5))];
-    if (l.type === "add") s.add++;
-    else if (l.type === "del") s.del++;
-  });
-  return slices.map((s) => {
-    const changed = s.add + s.del;
-    if (changed === 0) return "off";
-    const posHit = s.add / changed > 0.25;
-    const negHit = s.del / changed > 0.25;
-    if (posHit && negHit) {
-      if (s.add === s.del) return "mix";
-      return s.add > s.del ? "add" : "del";
+  for (const h of hunks) for (const l of h.lines) {
+    if (l.type === "add" && l.b != null) {
+      const f = fifthOf(l.b, newCount);
+      if (f >= 0) slices[f].add++;
+    } else if (l.type === "del" && l.a != null) {
+      const f = fifthOf(l.a, oldCount);
+      if (f >= 0) slices[f].del++;
     }
-    if (posHit) return "add";
-    if (negHit) return "del";
-    return "mix";
+  }
+  const totalAdd = slices.reduce((n, s) => n + s.add, 0);
+  const totalDel = slices.reduce((n, s) => n + s.del, 0);
+  const pageVerdict = totalAdd + totalDel === 0 ? "off" : totalDel >= totalAdd ? "del" : "add";
+  return slices.map((s, i) => {
+    if (s.add + s.del === 0) return hasLines(i, newCount) || hasLines(i, oldCount) ? "off" : pageVerdict;
+    return s.add > s.del ? "add" : "del";
   });
 }
 
@@ -949,6 +952,11 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
       for (const page of pages) {
         results.push(await publishOne(deps, state, page, typeof payload.note === "string" ? payload.note : undefined, session));
       }
+      // v0.6.7 draft queue: any settled publish outcome clears the page's
+      // queue entry — the intent carried, whatever the verdict was.
+      for (const r of results) {
+        if (r.status === "published" || r.status === "unchanged") delete state.queued[r.slug];
+      }
       // Validation and slug errors are journalled too (the log panel shows failures).
       for (const r of results) {
         if (r.status === "error" || r.status === "stale-editor") {
@@ -1215,7 +1223,10 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
             contentTruncated: c.truncated,
             metaTruncated: m.truncated,
             hasMeta: Boolean(baseSplit?.frontmatterLines),
-            pills: pillBands(c.hunks),
+            // v0.6.7: the whole page is going away — every fifth of it is
+            // removed content, so the map reads all red regardless of where
+            // the (possibly capped) diff hunks fall.
+            pills: ["del", "del", "del", "del", "del"],
           };
         }
         if (content === null) {
@@ -1321,6 +1332,10 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
         const hasMeta = Boolean(localSplit.frontmatterLines) || Boolean(baseSplit?.frontmatterLines);
         const c = capHunks(diffContents(oldBody, newBody, 2), MAX_DIFF_LINES);
         const m = capHunks(diffContents(oldFm, newFm, 2), MAX_DIFF_LINES);
+        // v0.6.7: pills map by fifths of the ENTIRE page — counts feed the
+        // proportional mapping (adds by new-page position, dels by old-page).
+        const oldCount = oldBody === "" ? 0 : oldBody.split("\n").length;
+        const newCount = newBody === "" ? 0 : newBody.split("\n").length;
         let adds = 0;
         let dels = 0;
         for (const h of c.hunks) for (const l of h.lines) {
@@ -1340,10 +1355,31 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
           contentTruncated: c.truncated,
           metaTruncated: m.truncated,
           hasMeta,
-          pills: pillBands(c.hunks),
+          pills: pillBands(c.hunks, oldCount, newCount),
         };
       });
-      const capped = rawPages.map((p, i) =>
+      const queuedRows = rawPages.map((p) => {
+        const q = (state.queued as Record<string, { at: string }>)[p.slug];
+        if (!q) return p;
+        const st = (p as Record<string, unknown>).status;
+        if (st === "unchanged" || st === "dismissed" || st === "queued") {
+          return {
+            slug: p.slug,
+            status: "queued",
+            detail: "Queued for publish — the next Publish of this row carries it to Cadet.",
+            adds: 0,
+            dels: 0,
+            net: 0,
+            contentHunks: [],
+            metaHunks: [],
+            hasMeta: false,
+            pills: ["off", "off", "off", "off", "off"],
+            queuedAt: q.at,
+          };
+        }
+        return p;
+      });
+      const capped = queuedRows.map((p, i) =>
         i >= MAX_DRAFT_ROWS && ((p as Record<string, unknown>).contentHunks as DiffHunk[] | undefined)?.length
           ? { ...p, contentHunks: [], metaHunks: [], hunksOmitted: true }
           : p,
@@ -1424,6 +1460,35 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
       });
       if (pages.some((p) => p.status === "dismissed")) saveState(deps.dataDir, state);
       return { ok: true, op: "clearDrafts", result: { pages } };
+    }
+
+    case "queue": {
+      // v0.6.7 draft queue (Wyatt): stage a page for the next Publish
+      // instead of publishing immediately. Idempotent — re-queuing just
+      // refreshes the timestamp. Deletion queuing needs no state entry:
+      // deleting the SilverBullet copy feeds the queued-deletion machinery.
+      const slug = String(payload.slug ?? "");
+      if (!slug) return { ok: false, error: "Mikiedi: queue needs a slug" };
+      const action = String(payload.action ?? "publish");
+      if (action !== "publish") return { ok: false, error: "Mikiedi: queue action must be 'publish'" };
+      state.queued[slug] = { at: iso(deps) };
+      saveState(deps.dataDir, state);
+      journal(deps, { at: iso(deps), op: "queue", slug, outcome: "ok", detail: "added to the draft queue" });
+      return { ok: true, op: "queue", result: { slug, status: "queued" } };
+    }
+
+    case "unqueue": {
+      const slug = String(payload.slug ?? "");
+      if (!slug) return { ok: false, error: "Mikiedi: unqueue needs a slug" };
+      const had = Boolean(state.queued[slug]);
+      delete state.queued[slug];
+      if (had) saveState(deps.dataDir, state);
+      return { ok: true, op: "unqueue", result: { slug, status: had ? "unqueued" : "not-queued" } };
+    }
+
+    case "queueList": {
+      const queued = Object.entries(state.queued).map(([slug, q]) => ({ slug, at: (q as { at: string }).at }));
+      return { ok: true, op: "queueList", result: { queued } };
     }
 
     case "undo": {

@@ -61,6 +61,15 @@ export interface BridgeState {
    * by a dismissal — it only hides the row.
    */
   dismissedDrafts: Record<string, { at: string; hash: string }>;
+  /**
+   * v0.6.7 draft queue (Wyatt's round): pages the user explicitly added to
+   * the draft workflow ("add page to draft"). Keyed by slug. A queued page
+   * always shows in the Changes list — even when its content matches the
+   * baseline — and any publish outcome for it (published or unchanged)
+   * clears the entry. Deletion queuing needs no entry here: deleting the
+   * SilverBullet copy feeds the existing queued-deletion machinery.
+   */
+  queued: Record<string, { at: string }>;
 }
 
 export function emptyState(): BridgeState {
@@ -76,6 +85,7 @@ export function emptyState(): BridgeState {
     undoStacks: {},
     redoStacks: {},
     dismissedDrafts: {},
+    queued: {},
   };
 }
 
@@ -96,6 +106,7 @@ export function loadState(dataDir: string): BridgeState {
         undoStacks: parsed.undoStacks ?? {},
         redoStacks: parsed.redoStacks ?? {},
         dismissedDrafts: parsed.dismissedDrafts ?? {},
+        queued: parsed.queued ?? {},
       };
     }
   } catch {

@@ -711,3 +711,45 @@ describe("draft queue ops v0.6.7 (Wyatt: draft-oriented commands)", () => {
     expect((res as any).result.pages[0].status).toBe("queued");
   });
 });
+
+describe("queueAuto v0.6.8 (Wyatt: live-add newly created pages)", () => {
+  test("a never-published page auto-queues and lists as queued", async () => {
+    const d = deps();
+    const r = await call(d, { op: "queueAuto", slug: "fresh-page" });
+    expect((r as any).result.status).toBe("queued");
+    const res = await call(d, { op: "drafts", pages: [{ slug: "fresh-page", content: page("fresh-page", "Fresh") }] });
+    // A never-published page lists as "new" regardless (it always lists);
+    // the queue entry matters when the page would otherwise drop out.
+    expect((res as any).result.pages[0].status).toBe("new");
+    const ql = await call(d, { op: "queueList" });
+    expect((ql as any).result.queued.map((x: any) => x.slug)).toContain("fresh-page");
+  });
+
+  test("pages Cadet already knows are skipped (memory, baseline, queue, conflict)", async () => {
+    const d = deps();
+    // In Cadet memory, no baseline.
+    writeFileSync(join(conceptsDir(), "mem-page.md"), page("mem-page", "MEM"));
+    const r1 = await call(d, { op: "queueAuto", slug: "mem-page" });
+    expect((r1 as any).result.status).toBe("skipped");
+    // Published before (baseline in the version store).
+    await call(d, { op: "publish", pages: [{ slug: "pub-page", content: page("pub-page", "PUB") }] });
+    const r2 = await call(d, { op: "queueAuto", slug: "pub-page" });
+    expect((r2 as any).result.status).toBe("skipped");
+    // Already queued.
+    await call(d, { op: "queue", slug: "queued-page", action: "publish" });
+    const r3 = await call(d, { op: "queueAuto", slug: "queued-page" });
+    expect((r3 as any).result.status).toBe("skipped");
+    const ql = await call(d, { op: "queueList" });
+    const slugs = (ql as any).result.queued.map((x: any) => x.slug);
+    expect(slugs).toContain("queued-page");
+    expect(slugs).not.toContain("mem-page");
+    expect(slugs).not.toContain("pub-page");
+  });
+
+  test("invalid slugs are skipped, not errors (the hook fires for every save)", async () => {
+    const d = deps();
+    const r = await call(d, { op: "queueAuto", slug: "Library/nope" });
+    expect(r.ok).toBe(true);
+    expect((r as any).result.status).toBe("skipped");
+  });
+});

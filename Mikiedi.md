@@ -137,6 +137,77 @@ mikiedi.is_excluded = function(name)
     or name == "CONFIG"
 end
 
+-- v0.6.8 (Wyatt): user-choosable namespace prefix. When set, this space's
+-- Mikiedi pages live under "<prefix>/<name>" (SB folders — "Cadet/wyatt"),
+-- while the bridge keeps seeing the BARE slug "wyatt", so Cadet memory,
+-- baselines and the queue are untouched by the prefix. Empty/unset = the
+-- old bare-name behavior. mikiedi.prefix() returns the trimmed prefix with
+-- trailing slashes stripped, or nil when disabled.
+mikiedi.prefix = function()
+  local ok, v = pcall(config.get, "mikiedi.prefix", "")
+  if not ok or type(v) ~= "string" then return nil end
+  v = v:gsub("%s+", ""):gsub("/+$", "")
+  if v == "" then return nil end
+  return v
+end
+
+-- SB page name -> bridge slug. nil = not a Mikiedi page in this space.
+mikiedi.page_slug = function(name)
+  if type(name) ~= "string" or name == "" then return nil end
+  local p = mikiedi.prefix()
+  if p then
+    if name:sub(1, #p + 1) ~= p .. "/" then return nil end
+    local s = name:sub(#p + 2)
+    if s == "" or mikiedi.is_excluded(s) then return nil end
+    return s
+  end
+  if mikiedi.is_excluded(name) then return nil end
+  return name
+end
+
+-- Bridge slug -> SB page name (the inverse mapping, for writes).
+mikiedi.slug_page = function(slug)
+  local p = mikiedi.prefix()
+  if p then return p .. "/" .. slug end
+  return slug
+end
+
+-- v0.6.8 (Wyatt): LIVE-ADD newly created pages to the draft queue. The
+-- client fires "page:saved" on every save; a page that is (a) a Mikiedi
+-- page under the current mapping and (b) has ANY non-whitespace content is
+-- auto-queued via the bridge's queueAuto op, which only queues pages Cadet
+-- does not know yet (never published, no baseline, not in memory) — so
+-- ordinary saves of existing pages never queue anything.
+mikiedi.on_page_saved = function(name)
+  if type(name) ~= "string" or name == "" then return end
+  local slug = mikiedi.page_slug(name)
+  if slug == nil then return end
+  local okR, text = pcall(space.readPage, name)
+  if not okR or type(text) ~= "string" then return end
+  if text:find("%S") == nil then return end -- empty page: not queued yet
+  pcall(mikiedi.call, { op = "queueAuto", slug = slug })
+end
+
+-- Registered on the wildcard key "page:*" (config event-listener keys
+-- pattern-match against the event name) and filtered to page:saved inside —
+-- a wildcard key avoids colliding with anyone else's exact "page:saved"
+-- listener registration.
+pcall(function()
+  event.listen {
+    name = "page:*",
+    run = function(e)
+      -- SB dispatches page:saved with THREE args (name, meta, created), so
+      -- a multi-arg event carries e.data as an ARRAY; single-arg events
+      -- carry the value directly. Both shapes handled.
+      if e ~= nil and e.name == "page:saved" then
+        local n = e.data
+        if type(n) == "table" then n = n[1] end
+        mikiedi.on_page_saved(n)
+      end
+    end,
+  }
+end)
+
 -- v0.6 Draft tab: cheap change detector for the candidate shortlist (the Lua
 -- env has no crypto). Length + strided byte sum; a collision only means one
 -- extra candidate page gets checked — the bridge verifies every candidate
@@ -349,7 +420,7 @@ mikiedi.publish_pages = function(entries)
       if editor.confirm("Another editor session (likely another SilverBullet tab) published this page very recently.\n\n" .. tostring(r.detail) .. "\n\nRefresh this page from Cadet now?", { destructive = false }) then
         local pr = mikiedi.call({ op = "page", slug = r.slug })
         if pr.result.content ~= nil then
-          space.writePage(r.slug, pr.result.content)
+          space.writePage(mikiedi.slug_page(r.slug), pr.result.content)
           editor.flashNotification("Mikiedi: '" .. r.slug .. "' refreshed from Cadet.")
         end
       else
@@ -368,11 +439,12 @@ command.define {
   run = function()
     local ok, err = pcall(function()
       local name = editor.getCurrentPage()
-      if mikiedi.is_excluded(name) then
-        editor.alert("Mikiedi: library/config pages (Library/*, CONFIG, Mikiedi/*) are never published.")
+      local slug = mikiedi.page_slug(name)
+      if slug == nil then
+        editor.alert("Mikiedi: library/config pages (Library/*, CONFIG, Mikiedi/*) and pages outside the configured prefix are never published.")
         return
       end
-      local valid, why = mikiedi.check_slug(name)
+      local valid, why = mikiedi.check_slug(slug)
       if not valid then
         editor.alert(why)
         return
@@ -380,28 +452,30 @@ command.define {
       local text = editor.getText()
       if text:match("^%-%-%-") == nil then
         if editor.confirm("This page has no frontmatter. Prepend a Mikiedi scaffold (title, slug, empty tags and links)?") then
-          text = table.concat({ "---", "title: " .. name, "slug: " .. name, "tags:", "links:", "---", "", text }, "\n")
+          text = table.concat({ "---", "title: " .. slug, "slug: " .. slug, "tags:", "links:", "---", "", text }, "\n")
           space.writePage(name, text)
         end
       end
       -- Rename guard: a stale frontmatter slug after a rename would silently
-      -- publish under a different identity than the page says it is.
+      -- publish under a different identity than the page says it is. Cadet
+      -- identity is the bare slug, so the guard compares against that (the
+      -- SB page name may carry the v0.6.8 namespace prefix).
       local fm = text:match("^%-%-%-\n(.-)\n%-%-%-")
       if fm then
         local declared = fm:match("^slug:%s*(%S+)")
-        if declared and declared ~= name then
-          if not editor.confirm("Frontmatter says slug: " .. declared .. ", but this page is '" .. name .. "'. Cadet identity comes from the page NAME ('" .. name .. "'). If you renamed this page, consider that cross-references in Cadet still point at the old slug.\n\nPublish anyway under '" .. name .. "'?") then
+        if declared and declared ~= slug then
+          if not editor.confirm("Frontmatter says slug: " .. declared .. ", but this page is '" .. slug .. "'. Cadet identity comes from the page NAME ('" .. slug .. "'). If you renamed this page, consider that cross-references in Cadet still point at the old slug.\n\nPublish anyway under '" .. slug .. "'?") then
             return
           end
         end
       end
       -- v0.6.7 (Wyatt): the page-related commands are draft-oriented now —
       -- this STAGES the page for the next Publish instead of publishing
-      -- immediately. The Changes list carries the queued row; the panel's
+      -- immediately. The Queue list carries the queued row; the panel's
       -- Publish button (or per-row publish) sends it.
-      local resp = mikiedi.call({ op = "queue", slug = name, action = "publish" })
+      local resp = mikiedi.call({ op = "queue", slug = slug, action = "publish" })
       if resp.ok and resp.result and resp.result.status == "queued" then
-        editor.flashNotification("Mikiedi: '" .. name .. "' added to the draft queue — it shows in the Changes list; Publish carries it.")
+        editor.flashNotification("Mikiedi: '" .. slug .. "' added to the draft queue — it shows in the Queue list; Publish carries it.")
       else
         editor.alert("Mikiedi queue failed: " .. tostring(resp.error or "unknown"))
       end
@@ -417,25 +491,26 @@ command.define {
       local options = {}
       for _, meta in ipairs(space.listPages()) do
         local name = meta.name or meta
-        if not mikiedi.is_excluded(name) then
-          local valid = mikiedi.check_slug(name)
+        local s = mikiedi.page_slug(name)
+        if s then
+          local valid = mikiedi.check_slug(s)
           if valid then
-            table.insert(options, { name = name, value = name })
+            table.insert(options, { name = s, value = s })
           end
         end
       end
       if #options == 0 then
-        editor.alert("Mikiedi: no publishable pages found (all pages are library/config pages or have invalid slugs).")
+        editor.alert("Mikiedi: no publishable pages found (all pages are library/config pages, outside the configured prefix, or have invalid slugs).")
         return
       end
       local picked = editor.filterBox("Publish page:", options, "Only pages with valid Cadet slugs are listed")
       if picked == nil then return end
-      local text = space.readPage(picked.value)
+      local text = space.readPage(mikiedi.slug_page(picked.value))
       -- v0.6.7 (Wyatt): draft-oriented — stage the picked page for the next
       -- Publish instead of publishing it now.
       local resp = mikiedi.call({ op = "queue", slug = picked.value, action = "publish" })
       if resp.ok and resp.result and resp.result.status == "queued" then
-        editor.flashNotification("Mikiedi: '" .. picked.value .. "' added to the draft queue — it shows in the Changes list; Publish carries it.")
+        editor.flashNotification("Mikiedi: '" .. picked.value .. "' added to the draft queue — it shows in the Queue list; Publish carries it.")
       else
         editor.alert("Mikiedi queue failed: " .. tostring(resp.error or "unknown"))
       end
@@ -449,17 +524,18 @@ command.define {
   run = function()
     local ok, err = pcall(function()
       local name = editor.getCurrentPage()
-      if mikiedi.is_excluded(name) then
-        editor.alert("Mikiedi: library/config pages are not part of the bridge.")
+      local slug = mikiedi.page_slug(name)
+      if slug == nil then
+        editor.alert("Mikiedi: library/config pages and pages outside the configured prefix are not part of the bridge.")
         return
       end
-      local valid, why = mikiedi.check_slug(name)
+      local valid, why = mikiedi.check_slug(slug)
       if not valid then
         editor.alert(why)
         return
       end
       local text = editor.getText()
-      local resp = mikiedi.call({ op = "sync", slug = name, content = text })
+      local resp = mikiedi.call({ op = "sync", slug = slug, content = text })
       local v = resp.result
       if v.action == "current" then
         editor.flashNotification("Mikiedi: this page matches Cadet memory.")
@@ -470,7 +546,7 @@ command.define {
         end
       elseif v.action == "publish-from-editor" then
         if editor.confirm("Your copy has edits and Cadet is unchanged since your last publish. Publish now?", { destructive = false }) then
-          mikiedi.publish_pages({ { slug = name, content = text } })
+          mikiedi.publish_pages({ { slug = slug, content = text } })
         end
       elseif v.action == "deleted-in-cadet" then
         if editor.confirm("This page no longer exists in Cadet memory. Delete it in SilverBullet too?\n\n" .. tostring(v.detail), { destructive = true }) then
@@ -478,7 +554,7 @@ command.define {
           editor.flashNotification("Mikiedi: page deleted from the space.")
         end
       elseif v.action == "conflict" then
-        local cp = mikiedi.conflict_page(name, v, text)
+        local cp = mikiedi.conflict_page(slug, v, text)
         editor.flashNotification("Conflict recorded: " .. cp, "warning")
       else
         editor.alert("Mikiedi: unexpected sync verdict: " .. tostring(v.action))
@@ -510,7 +586,7 @@ command.define {
       end
       local written, same, kept = {}, {}, {}
       for _, p in ipairs(candidates) do
-        local exists, current = pcall(space.readPage, p.slug)
+        local exists, current = pcall(space.readPage, mikiedi.slug_page(p.slug))
         if exists and type(current) == "string" then
           if current == p.content then
             table.insert(same, p.slug)
@@ -518,7 +594,7 @@ command.define {
             table.insert(kept, p.slug)
           end
         else
-          space.writePage(p.slug, p.content)
+          space.writePage(mikiedi.slug_page(p.slug), p.content)
           table.insert(written, p.slug)
         end
       end
@@ -562,20 +638,21 @@ command.define {
     -- mistake.
     local ok, err = pcall(function()
       local name = editor.getCurrentPage()
-      if mikiedi.is_excluded(name) then
-        editor.alert("Mikiedi: library/config pages are not part of the bridge.")
+      local slug = mikiedi.page_slug(name)
+      if slug == nil then
+        editor.alert("Mikiedi: library/config pages and pages outside the configured prefix are not part of the bridge.")
         return
       end
-      local valid, why = mikiedi.check_slug(name)
+      local valid, why = mikiedi.check_slug(slug)
       if not valid then
         editor.alert(why)
         return
       end
-      local pageResp = mikiedi.call({ op = "page", slug = name })
+      local pageResp = mikiedi.call({ op = "page", slug = slug })
       local inCadet = pageResp.ok and pageResp.result and pageResp.result.hash ~= nil
       local msg
       if inCadet then
-        msg = "Queue '" .. name .. "' for deletion from Cadet memory?\n\nThe SilverBullet copy is deleted now; the deletion carries to Cadet memory when you Publish the queued-deletion row in the panel (CAS-guarded: it only goes through if Cadet's page still matches what the bridge last saw, and the previous version is snapshotted first). Cancel keeps everything."
+        msg = "Queue '" .. slug .. "' for deletion from Cadet memory?\n\nThe SilverBullet copy is deleted now; the deletion carries to Cadet memory when you Publish the queued-deletion row in the panel (CAS-guarded: it only goes through if Cadet's page still matches what the bridge last saw, and the previous version is snapshotted first). Cancel keeps everything."
       else
         msg = "This page does not exist in Cadet memory. Delete the SilverBullet copy? Nothing carries to Cadet."
       end
@@ -584,7 +661,7 @@ command.define {
       end
       space.deletePage(name)
       editor.flashNotification(inCadet
-        and "Mikiedi: '" .. name .. "' queued for deletion — publish the queued-deletion row in the panel to carry it to Cadet."
+        and "Mikiedi: '" .. slug .. "' queued for deletion — publish the queued-deletion row in the panel to carry it to Cadet."
         or "Mikiedi: local copy deleted (nothing existed in Cadet).")
     end)
     if not ok then editor.alert("Mikiedi error: " .. tostring(err)) end
@@ -631,7 +708,7 @@ command.define {
       if picked == nil then return end
       local payload = { op = "resolve", slug = slug, action = picked.value }
       if picked.value == "publish-sb" then
-        local okr, sbText = pcall(space.readPage, slug)
+        local okr, sbText = pcall(space.readPage, mikiedi.slug_page(slug))
         if not okr or type(sbText) ~= "string" then
           editor.alert("Mikiedi: no SilverBullet copy of '" .. slug .. "' found to publish.")
           return
@@ -649,7 +726,7 @@ command.define {
       if picked.value == "keep-cadet" then
         local pr = mikiedi.call({ op = "page", slug = slug })
         if pr.result.content ~= nil then
-          space.writePage(slug, pr.result.content)
+          space.writePage(mikiedi.slug_page(slug), pr.result.content)
         end
         editor.flashNotification("Mikiedi: kept Cadet's version of '" .. slug .. "' and updated the local copy." .. mikiedi.describe_refresh(resp.result.refresh))
       else
@@ -799,7 +876,7 @@ end
 -- enters the panel iframe.
 -- ---------------------------------------------------------------------------
 
-local MIKIEDI_VERSION = "0.6.7"
+local MIKIEDI_VERSION = "0.6.8"
 
 -- Settings snapshot for the panel. Reads every setting the Settings screen
 -- edits. The bridge token is deliberately NEVER included here: it is a
@@ -814,6 +891,10 @@ mikiedi.settings_snapshot = function()
   local okD, dv = pcall(config.get, "mikiedi.dock", "rhs")
   if okD and type(dv) == "string" and dv ~= "" then dock = dv end
   local ok5, da = pcall(config.get, "mikiedi.draftDupAlways", false)
+  -- v0.6.8: namespace prefix. ABSENT config key = never configured (the
+  -- panel pre-fills the default "Cadet"); an empty string = explicitly
+  -- disabled. Only a configured value is sent back.
+  local okPfx, pv = pcall(config.get, "mikiedi.prefix", nil)
   local excl = ""
   if type(opts.pullExclusions) == "table" then excl = table.concat(opts.pullExclusions, ", ") end
   local okX, xr = pcall(config.get, "mikiedi.pullExclusions", "")
@@ -822,6 +903,7 @@ mikiedi.settings_snapshot = function()
     bridgeUrl = url,
     autoRefresh = opts.autoRefresh,
     draftDupAlways = ok5 and da == true,
+    prefix = (okPfx and type(pv) == "string") and pv or nil,
     pullExclusions = excl,
     logRetentionAmount = tostring(ok1 and la or "30"),
     logRetentionUnit = tostring(ok2 and lu or "days"),
@@ -836,9 +918,10 @@ end
 mikiedi.panel_payload = function()
   local name = editor.getCurrentPage()
   local slug = nil
-  if not mikiedi.is_excluded(name) then
-    local valid = mikiedi.check_slug(name)
-    if valid then slug = name end
+  local mapped = mikiedi.page_slug(name)
+  if mapped then
+    local valid = mikiedi.check_slug(mapped)
+    if valid then slug = mapped end
   end
 
   local entries = {}
@@ -914,28 +997,33 @@ mikiedi.panel_payload = function()
       local DRAFT_STATE = { new = true, changed = true, conflict = true, error = true }
       for _, meta in ipairs(space.listPages()) do
         local name = meta.name or meta
-        names[name] = true
-        if gone[name] then gone[name] = nil end -- page is back in the space
-        if not mikiedi.is_excluded(name) and mikiedi.check_slug(name) then
-          local info = known[name]
-          local c = cache[name]
+        -- v0.6.8: the bridge speaks in BARE slugs; with a namespace prefix
+        -- configured, only pages under "<prefix>/" are Mikiedi pages and
+        -- `slug` is the bare name. `names` is keyed by the bare slug so the
+        -- queued-deletion sweep below compares like with like.
+        local slug = mikiedi.page_slug(name)
+        names[slug or name] = true
+        if slug and gone[name] then gone[slug] = nil end -- page is back in the space
+        if slug and mikiedi.check_slug(slug) then
+          local info = known[slug]
+          local c = cache[slug]
           local mt = meta.lastModified
           if info ~= nil and info.conflict ~= nil then
-            chips[name] = true
+            chips[slug] = true
           end
           local okR, text = pcall(space.readPage, name)
           if okR and type(text) == "string" then
             local fp = mikiedi.fingerprint(text)
-            nowfp[name] = { fp = fp, mt = mt, status = c and c.status or nil }
+            nowfp[slug] = { fp = fp, mt = mt, status = c and c.status or nil }
             local changed = false
             if info == nil or info.lastPublishedAt == nil then
               -- Never published from this space: always a candidate. The
               -- fingerprint cache only gates pages the bridge already has a
               -- published baseline for.
               changed = true
-            elseif chips[name] then
+            elseif chips[slug] then
               changed = true -- conflict/error chip still standing
-            elseif queued[name] then
+            elseif queued[slug] then
               changed = true -- v0.6.7: queued pages always re-verify
             elseif c == nil then
               changed = true -- first look at this page since the env booted
@@ -946,7 +1034,7 @@ mikiedi.panel_payload = function()
             elseif mt ~= nil and c.mt ~= nil and mt > c.mt then
               changed = true
             end
-            if changed then table.insert(entries, { slug = name, content = text }) end
+            if changed then table.insert(entries, { slug = slug, content = text }) end
           end
         end
       end
@@ -1058,7 +1146,7 @@ mikiedi.demo_payload = function(payload, slug)
   payload.conflicts = {
     { slug = "demo-note", at = "2026-11-29T15:05:00Z" },
     { slug = "demo-long", at = "2026-11-29T15:12:00Z" },
-    { slug = "wyatt-kuhus", at = "2026-11-28T09:00:00Z" },
+    { slug = "wyatt-kuhns", at = "2026-11-28T09:00:00Z" },
   }
   payload.versions = {
     { hash = "demo0001", at = "2026-11-29T14:00:00Z", op = "publish", outcome = "published" },
@@ -1106,7 +1194,7 @@ mikiedi.demo_payload = function(payload, slug)
         { type = "add", b = 2, text = "tags: [network, vpn]" },
       }) },
       contentTruncated = false, metaTruncated = false,
-      pills = { "add", "del", "off", "off", "off" } },
+      pills = { "off", "del", "off", "off", "off" } },
     { slug = "tailscale-vault", status = "changed", adds = 0, dels = 3, net = -3, hasMeta = false, baselineAt = "2026-11-29T18:00:00Z",
       contentHunks = { dh(4, 4, {
         { type = "del", a = 4, text = "- vault route 10.0.6.0/24" },
@@ -1115,8 +1203,8 @@ mikiedi.demo_payload = function(payload, slug)
       }) },
       metaHunks = {},
       contentTruncated = false, metaTruncated = false,
-      pills = { "del", "del", "off", "del", "off" } },
-    { slug = "wyatt-kuhus", status = "conflict", adds = 1, dels = 1, net = 0, hasMeta = false, baselineAt = "2026-11-28T09:00:00Z",
+      pills = { "off", "del", "del", "del", "off" } },
+    { slug = "wyatt-kuhns", status = "conflict", adds = 1, dels = 1, net = 0, hasMeta = false, baselineAt = "2026-11-28T09:00:00Z",
       detail = "Cadet's copy and this space's copy both changed — resolve from the Conflicts tab",
       contentHunks = { dh(2, 2, {
         { type = "del", a = 2, text = "Draft: update the hub page." },
@@ -1124,7 +1212,7 @@ mikiedi.demo_payload = function(payload, slug)
       }) },
       metaHunks = {},
       contentTruncated = false, metaTruncated = false,
-      pills = { "del", "add", "off", "off", "off" } },
+      pills = { "off", "del", "off", "off", "off" } },
     { slug = "vellum-platform", status = "error", adds = 0, dels = 0, net = 0, hasMeta = true, baselineAt = "2026-11-27T12:00:00Z",
       detail = "Mikiedi: validate failed: frontmatter block is never closed (no second '---' line)",
       contentHunks = { dh(1, 1, {
@@ -1143,7 +1231,7 @@ mikiedi.demo_payload = function(payload, slug)
       }) },
       metaHunks = {},
       contentTruncated = false, metaTruncated = false,
-      pills = { "del", "add", "off", "off", "off" } },
+      pills = { "add", "add", "del", "add", "off" } },
     { slug = "aardvark-notes", status = "new", adds = 3, dels = 0, net = 3, hasMeta = false,
       contentHunks = { dh(0, 1, {
         { type = "add", b = 1, text = "# Aardvark notes" },
@@ -1152,7 +1240,7 @@ mikiedi.demo_payload = function(payload, slug)
       }) },
       metaHunks = {},
       contentTruncated = false, metaTruncated = false,
-      pills = { "add", "add", "off", "add", "off" } },
+      pills = { "add", "add", "add", "add", "add" } },
     { slug = "backup-discipline", status = "changed", adds = 25, dels = 20, net = 5, hasMeta = true, baselineAt = "2026-11-25T16:00:00Z",
       contentHunks = { dh(10, 10, {
         { type = "del", a = 10, text = "Single copy on the box." },
@@ -1163,7 +1251,7 @@ mikiedi.demo_payload = function(payload, slug)
         { type = "add", b = 1, text = "tags: [backup]" },
       }) },
       contentTruncated = false, metaTruncated = false,
-      pills = { "del", "add", "off", "off", "off" } },
+      pills = { "add", "add", "del", "del", "off" } },
     -- v0.6.4 demo rows: a queued deletion, a second error flavor, and a
     -- full-page rewrite so the red/green pill alternation has something to
     -- show.
@@ -1193,7 +1281,7 @@ mikiedi.demo_payload = function(payload, slug)
         { type = "add", b = 1, text = "tags: [bridge]" },
       }) },
       contentTruncated = false, metaTruncated = false,
-      pills = { "del", "del", "add", "add", "off" } },
+      pills = { "off", "del", "off", "del", "off" } },
     { slug = "weekend-plan", status = "changed", adds = 4, dels = 4, net = 0, hasMeta = false, baselineAt = "2026-12-01T18:00:00Z",
       contentHunks = { dh(1, 1, {
         { type = "del", a = 1, text = "Saturday: errands, then the range." },
@@ -1208,6 +1296,62 @@ mikiedi.demo_payload = function(payload, slug)
       metaHunks = {},
       contentTruncated = false, metaTruncated = false,
       pills = { "del", "add", "del", "add", "del" } },
+    -- v0.6.8 demo rows (Wyatt): more entries to test against — added pages,
+    -- a second queued deletion, and CHANGED-metadata-UNCHANGED rows (a
+    -- metadata tab with no accent dot).
+    { slug = "range-log", status = "new", adds = 5, dels = 0, net = 5, hasMeta = false,
+      contentHunks = { dh(0, 1, {
+        { type = "add", b = 1, text = "# Range log" },
+        { type = "add", b = 2, text = "12/06: 50 rounds, group tightened to 2.1in." },
+        { type = "add", b = 3, text = "11/22: zeroing after the optic swap." },
+        { type = "add", b = 4, text = "11/08: first session with the new mags." },
+        { type = "add", b = 5, text = "Next: clean and lube before Saturday." },
+      }) },
+      metaHunks = {},
+      contentTruncated = false, metaTruncated = false,
+      pills = { "add", "add", "add", "add", "add" } },
+    { slug = "sunday-buffer", status = "changed", adds = 3, dels = 1, net = 2, hasMeta = true, baselineAt = "2026-12-02T09:00:00Z",
+      contentHunks = { dh(4, 4, {
+        { type = "del", a = 4, text = "Sunday is open." },
+        { type = "add", b = 4, text = "Sunday is the buffer — never a plan." },
+        { type = "add", b = 5, text = "Overflow work lands here first." },
+        { type = "add", b = 6, text = "If the buffer empties, it stays empty." },
+        { type = "ctx", a = 7, b = 7, text = "Rhythm: front-load Wed/Fri." },
+      }) },
+      -- Frontmatter present and UNCHANGED: the Metadata tab shows, but with
+      -- no accent dot — the dot only marks actual frontmatter edits.
+      metaHunks = { dh(1, 1, {
+        { type = "ctx", a = 1, b = 1, text = "title: Sunday buffer" },
+      }) },
+      contentTruncated = false, metaTruncated = false,
+      pills = { "add", "add", "off", "off", "off" } },
+    { slug = "stale-checklist", status = "deleted", adds = 0, dels = 4, net = -4, hasMeta = true, baselineAt = "2026-11-22T14:00:00Z",
+      detail = "Deleted from this space but still in Cadet memory. Publishing carries the deletion (CAS-guarded; Cadet's current copy is snapshotted first).",
+      contentHunks = { dh(1, 1, {
+        { type = "del", a = 1, text = "# Stale checklist" },
+        { type = "del", a = 2, text = "Superseded by the fleet sweep." },
+        { type = "del", a = 3, text = "- old weekly disk check" },
+        { type = "del", a = 4, text = "- old backup rotation notes" },
+      }) },
+      metaHunks = { dh(1, 1, {
+        { type = "del", a = 1, text = "tags: [checklist]" },
+      }) },
+      contentTruncated = false, metaTruncated = false,
+      pills = { "del", "del", "del", "del", "del" } },
+    { slug = "sync-drift", status = "error", adds = 1, dels = 1, net = 0, hasMeta = true, baselineAt = "2026-11-30T11:00:00Z",
+      detail = "Mikiedi: validate failed: frontmatter tags must be a YAML list (one entry per '- item' line)",
+      contentHunks = { dh(3, 3, {
+        { type = "del", a = 3, text = "status: old" },
+        { type = "add", b = 3, text = "status: current" },
+        { type = "ctx", a = 4, b = 4, text = "note: awaiting a clean publish" },
+      }) },
+      -- Frontmatter present, error came from the BODY: the metadata tab has
+      -- no dot because the frontmatter itself is untouched.
+      metaHunks = { dh(1, 1, {
+        { type = "ctx", a = 1, b = 1, text = "title: Sync drift" },
+      }) },
+      contentTruncated = false, metaTruncated = false,
+      pills = { "off", "del", "add", "off", "off" } },
   }
   payload.recents = {}
   return payload
@@ -1447,8 +1591,8 @@ html, body { margin: 0; padding: 0; height: 100%; }
    checkbox and the name. */
 .mk-draft-row.mk-new .mk-draft-name { font-weight: 700; }
 .mk-dotbadge { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%; flex: 0 0 auto; font-size: 11px; font-weight: 700; line-height: 1; }
-.mk-dotbadge.add { background: rgba(124,252,0,.35); color: #1a7f37; }
-.mk-dotbadge.del { background: rgba(255,80,80,.28); color: #c62828; }
+.mk-dotbadge.add { background: var(--tone-success, #1a7f37); color: #fff; }
+.mk-dotbadge.del { background: var(--mk-crit, #FF0000); color: #fff; }
 .mk-draft-name:hover { text-decoration: underline; text-decoration-color: var(--subtle-color, #999); }
 .mk-draft-selinfo { color: var(--meta-color, #999); font-size: 11px; }
 .mk-chip { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; border-radius: var(--ui-radius-pill, 999px); padding: 1px 7px; cursor: pointer; flex: 0 0 auto; border: 1px solid transparent; }
@@ -1466,7 +1610,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
    with the row, and slightly smaller overall with the pills keeping their
    proportions. */
 .mk-ledbox { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 2px; flex: 0 0 auto; align-self: center; box-sizing: border-box; height: 18px; padding: 2px 3px; border: 1px solid var(--panel-border-color, rgba(128,128,128,.2)); border-radius: 4px; background: var(--subtle-background-color, rgba(128,128,128,.05)); }
-.mk-led { width: 3.5px; height: 11px; border-radius: 2px; background: rgba(128,128,128,.28); }
+.mk-led { width: 4px; flex: 0 0 4px; height: 11px; border-radius: 2px; background: rgba(128,128,128,.28); }
 .mk-led.add { background: var(--tone-success, #1a7f37); }
 .mk-led.del { background: var(--mk-crit, #FF0000); }
 .mk-led.off { background: rgba(128,128,128,.22); }
@@ -1494,7 +1638,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
 .mk-seg button { position: relative; background: transparent; border: none; color: var(--subtle-color, #777); font-family: inherit; font-size: 10.5px; font-weight: 500; padding: 2px 9px; border-radius: var(--ui-radius-pill, 999px); cursor: pointer; }
 .mk-seg button .mk-dot { top: -2px; right: 0; }
 .mk-seg button.active { background: var(--root-background-color, #fff); color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
-.mk-draft-only { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--subtle-color, #777); cursor: pointer; user-select: none; }
+.mk-draft-only { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: 11px; color: var(--subtle-color, #777); cursor: pointer; user-select: none; }
 .mk-draft-only input { accent-color: var(--ui-accent-text-color, var(--tone-accent, #0059b8)); margin: 0; }
 .mk-draft-foot { display: flex; justify-content: space-between; align-items: center; margin: 2px 2px; font-size: 11.5px; color: var(--subtle-color, #777); }
 .mk-draft-foot-dup { margin: 0 2px 2px; }
@@ -1593,7 +1737,7 @@ html, body { margin: 0; padding: 0; height: 100%; }
   <div class="mk-body">
     <section class="mk-screen" id="mk-screen-draft" hidden>
       <div class="mk-draft-head">
-        <span class="mk-draft-title">Changes</span>
+        <span class="mk-draft-title">Queue</span>
         <span class="mk-draft-filterwrap"><span class="mk-draft-filterlabel">Filter</span><input class="mk-draft-filter" id="mk-draft-filter" type="text" placeholder="Page" spellcheck="false" autocomplete="off"></span>
       </div>
       <div class="mk-draft-foot mk-draft-foot-dup" id="mk-draft-foot-dup" hidden>
@@ -1930,7 +2074,7 @@ command.define {
         conflicts = {
           { slug = "demo-note", at = "2026-11-29T15:05:00Z" },
           { slug = "demo-long", at = "2026-11-29T15:12:00Z" },
-          { slug = "wyatt-kuhus", at = "2026-11-28T09:00:00Z" },
+          { slug = "wyatt-kuhns", at = "2026-11-28T09:00:00Z" },
         }, lastRefreshAt = "2026-11-29T15:20:00Z", pendingRefresh = false }
     end
     local conflicts, lastRefreshAt, pendingRefresh = {}, nil, nil
@@ -1975,7 +2119,7 @@ command.define {
     local ok, err = pcall(function()
       local payload = { op = "resolve", slug = slug, action = action }
       if action == "publish-sb" then
-        local okr, sbText = pcall(space.readPage, slug)
+        local okr, sbText = pcall(space.readPage, mikiedi.slug_page(slug))
         if not okr or type(sbText) ~= "string" then error("no SilverBullet copy of '" .. slug .. "' found to publish", 0) end
         payload.content = sbText
       end
@@ -1986,7 +2130,7 @@ command.define {
       if r.status ~= "resolved" then error("'" .. tostring(r.status) .. "': " .. tostring(r.detail), 0) end
       if action == "keep-cadet" then
         local pr = mikiedi.call({ op = "page", slug = slug })
-        if pr.result.content ~= nil then space.writePage(slug, pr.result.content) end
+        if pr.result.content ~= nil then space.writePage(mikiedi.slug_page(slug), pr.result.content) end
       end
       pcall(space.deletePage, "Mikiedi/Conflicts/" .. slug)
     end)
@@ -2001,8 +2145,10 @@ command.define {
   run = function()
     -- v0.6.2: the panel's Draft tab polls this to track the page the user is
     -- actually viewing (the client editor API has no getCurrentPage syscall,
-    -- and the payload's slug goes stale between data builds).
-    return editor.getCurrentPage()
+    -- and the payload's slug goes stale between data builds). v0.6.8: the
+    -- result is the mapped bridge slug (prefix stripped) so it matches the
+    -- row slugs; empty string when the page is not a Mikiedi page.
+    return mikiedi.page_slug(editor.getCurrentPage()) or ""
   end,
 }
 
@@ -2043,7 +2189,7 @@ command.define {
     local ok, err = pcall(function()
       local entries = {}
       for _, slug in ipairs(publishList) do
-        local okR, text = pcall(space.readPage, slug)
+        local okR, text = pcall(space.readPage, mikiedi.slug_page(slug))
         if okR and type(text) == "string" then
           table.insert(entries, { slug = slug, content = text })
         else
@@ -2098,7 +2244,7 @@ command.define {
       local resp = mikiedi.call({ op = "revert", slugs = slugs })
       for _, r in ipairs(resp.result.pages) do
         if r.status == "reverted" and r.content ~= nil then
-          space.writePage(r.slug, r.content)
+          space.writePage(mikiedi.slug_page(r.slug), r.content)
           table.insert(reverted, r.slug)
         else
           table.insert(errors, r.slug .. ": " .. (r.issues and r.issues[1] or "revert failed"))
@@ -2127,7 +2273,7 @@ command.define {
     end
     if slug == "" then return { ok = false, err = "no draft row given" } end
     if content == nil then
-      local okR, text = pcall(space.readPage, slug)
+      local okR, text = pcall(space.readPage, mikiedi.slug_page(slug))
       if okR and type(text) == "string" then content = text end
     end
     if content == nil then return { ok = false, err = "no draft row content" } end
@@ -2158,6 +2304,95 @@ command.define {
   end,
 }
 
+-- v0.6.8 (Wyatt): namespace-prefix remap. The panel's Settings save flow
+-- calls plan (how many pages WOULD move) for the confirmation prompt, then
+-- apply (do the moves, report counts). Renaming = write the new page, then
+-- delete the old one, so a failed write never destroys anything. Cadet
+-- memory is never touched: the bridge keeps seeing bare slugs.
+local function mk_parse_prefix(args)
+  local newP = ""
+  if type(args) == "table" then
+    newP = tostring(args[1] or (args.arrayPart and args.arrayPart[1]) or "")
+  end
+  newP = newP:gsub("%s+", ""):gsub("/+$", "")
+  return newP
+end
+
+command.define {
+  name = "Mikiedi: Panel prefix plan",
+  hide = true,
+  run = function(args)
+    local newP = mk_parse_prefix(args)
+    local count = 0
+    local ok, err = pcall(function()
+      for _, meta in ipairs(space.listPages()) do
+        local name = meta.name or meta
+        local s = mikiedi.page_slug(name)
+        if s then
+          local target = (newP ~= "") and (newP .. "/" .. s) or s
+          if target ~= name then
+            local okE = pcall(space.readPage, target)
+            if not okE then count = count + 1 end
+          end
+        end
+      end
+    end)
+    if not ok then return { ok = false, err = tostring(err) } end
+    return { ok = true, count = count, prefix = newP }
+  end,
+}
+
+command.define {
+  name = "Mikiedi: Panel prefix apply",
+  hide = true,
+  run = function(args)
+    local newP = mk_parse_prefix(args)
+    local moves = {}
+    local skipped = 0
+    local ok, err = pcall(function()
+      for _, meta in ipairs(space.listPages()) do
+        local name = meta.name or meta
+        local s = mikiedi.page_slug(name)
+        if s then
+          local target = (newP ~= "") and (newP .. "/" .. s) or s
+          if target ~= name then
+            local okE = pcall(space.readPage, target)
+            if okE then
+              skipped = skipped + 1 -- target already exists: leave both alone
+            else
+              table.insert(moves, { from = name, to = target })
+            end
+          end
+        end
+      end
+    end)
+    if not ok then return { ok = false, err = tostring(err) } end
+    local moved, failed = 0, 0
+    local total = #moves
+    for i, m in ipairs(moves) do
+      local okR, text = pcall(space.readPage, m.from)
+      if okR and type(text) == "string" then
+        local okW = pcall(space.writePage, m.to, text)
+        if okW then
+          pcall(space.deletePage, m.from)
+          moved = moved + 1
+        else
+          failed = failed + 1
+        end
+      else
+        failed = failed + 1
+      end
+      -- SB dialogs cannot live-update; flash notifications are the progress
+      -- surface while a long remap runs (the panel shows the final counts).
+      if total > 15 and i % 10 == 0 then
+        pcall(editor.flashNotification, "Mikiedi: remapping pages… " .. i .. "/" .. total)
+      end
+    end
+    pcall(editor.flashNotification, "Mikiedi: remapped " .. moved .. " of " .. total .. " pages to " .. (newP ~= "" and (newP .. "/") or "no prefix") .. ".")
+    return { ok = true, moved = moved, failed = failed, skipped = skipped, total = total }
+  end,
+}
+
 mikiedi.help_html = function()
   local parts = {
     [[<div><b>Mikiedi</b> is the bridge between this SilverBullet space and a Cadet assistant's memory store. Pages you publish here are validated, revision-guarded (CAS), snapshotted, journaled, and versioned on the Cadet side. Conflicts are preserved, never auto-resolved. This space is a front-end: Cadet's copy is the canonical one.</div>]],
@@ -2167,7 +2402,7 @@ mikiedi.help_html = function()
 <li><b>Notification banner:</b> notices appear in a strip between the tab row and the content, one at a time in priority order (close one to see the next; "+N" counts the rest). Regular notices use the accent highlighter tone; warns are school-bus yellow; critical is exact red. Notices clamp to a single line; when the full text is longer, a <code>More</code> button opens the complete notice. Clickable notices (updates, mismatches) take you to the relevant place. Anything can queue one — update availability, a SilverBullet/Cadet version mismatch, hard bridge failures.</li>
 </ul></div>]],
     [[<div><h3>Draft tab</h3><ul>
-<li><b>Changes</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync), and each row's minus button reverts just that page, telling you first how many changes it will discard. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details. A queued deletion (a page deleted here that still exists in Cadet memory — publishing the selection carries the deletion, CAS-guarded) shows as its own row style instead of a chip: struck-through grey title on a lightly greyed-out row with a red − dot. Pages created here but never published read bold and carry a green + dot; their row button <b>removes</b> the page from the changes list instead of reverting (the page stays in SilverBullet and reappears if it changes again). The change map's pills divide the whole page into fifths, metadata ignored — green where additions dominate, red where deletions dominate (an exact tie counts as removed; there is no grey state), faint grey where nothing changed — and fifths beyond a very short page's content inherit the page's overall verdict, so a one-line new page reads all green. An expanded row whose page has no frontmatter shows no content/metadata tab selector at all, and the top page selector stays visible as long as the list is long enough to call for it, however far you page.</li>
+<li><b>Queue</b> — pages whose draft differs from the version SilverBullet has on file as the Cadet state, A-Z. Edit pages freely (even while the bridge is offline): nothing appears here until a page's content differs from that on-file state. Pages created in this space queue themselves the moment they are saved with any content in them. Select pages with the checkboxes, filter with the search box (it fuzzy-matches titles first, then diff content), expand a row for the diff (content or frontmatter, line numbers on the right, an only-show-changes toggle, and a resizable diff box). The <b>Publish</b> button publishes the selection to Cadet; <b>Revert</b> returns it to the on-file state (unpublished edits are lost — never a sync), and each row's minus button reverts just that page, telling you first how many changes it will discard. Chips mark pages a conflict or error sent back to drafts: a conflict chip jumps to the Conflicts tab, an error chip opens its details. A queued deletion (a page deleted here that still exists in Cadet memory — publishing the selection carries the deletion, CAS-guarded) shows as its own row style instead of a chip: struck-through grey title on a lightly greyed-out row with a red − dot. Pages created here but never published read bold and carry a green + dot; their row button <b>removes</b> the page from the queue instead of reverting (the page stays in SilverBullet and reappears if it changes again). The change map's pills divide the whole page into fifths, metadata ignored — green where additions dominate, red where deletions dominate (an exact tie counts as removed; there is no grey state), faint grey where nothing changed — and fifths beyond a very short page's content inherit the page's overall verdict, so a one-line new page reads all green. An expanded row whose page has no frontmatter shows no content/metadata tab selector at all, and the top page selector stays visible as long as the list is long enough to call for it, however far you page.</li>
 </ul></div>]],
     [[<div><h3>History tab</h3><ul>
 <li><b>Versions</b> — the current page's recorded history; the diff viewer compares any two of the ten most recent states. Undo/redo step the Cadet copy back and forward.</li>
@@ -2184,6 +2419,7 @@ mikiedi.help_html = function()
     [[<div><h3>Settings</h3><ul>
 <li><b>Bridge URL + token</b> — the Cadet ingress endpoint and its bearer token. The token is write-only: it is never displayed back.</li>
 <li><b>Pull exclusions</b> — slug prefixes the Pull command will not fetch.</li>
+<li><b>Queue namespace prefix</b> — nests this space's Mikiedi pages under <code>&lt;prefix&gt;/&lt;name&gt;</code> (default <code>Cadet</code>), e.g. <code>Cadet/wyatt</code>, so a mixed-use space keeps its memory mirror in one folder. The bridge keeps seeing the bare slug, so Cadet memory, baselines and the queue are untouched by the prefix. Saving a change confirms first (with the number of pages that will move), renames with progress notifications, then reports how many pages were remapped. Leave empty to use bare page names. Multi-user safety of this and the other queue features is a known follow-up (roadmap).</li>
 <li><b>Retention</b> — separate policy for the log (the operation journal) and versions (full page copies behind diffs and undo/redo). Each takes an amount plus a unit, or <code>forever</code> / <code>never</code>. <code>never</code> on the log stops recording; <code>never</code> on versions disables undo/redo.</li>
 </ul></div>]],
     [[<div><h3>Root pages</h3><div>The assistant's workspace-root files — <code>now</code>, <code>soul</code>, <code>identity</code>, <code>heartbeat</code> — are included as regular editable pages. They have no frontmatter and cannot be deleted through the bridge; publishing them writes straight back to the assistant's live state files.</div></div>]],
@@ -2203,22 +2439,23 @@ end
 
 local function apply_undo_redo(label, op)
   local name = editor.getCurrentPage()
-  if mikiedi.is_excluded(name) then
-    editor.alert("Mikiedi: library/config pages are not part of the bridge.")
+  local slug = mikiedi.page_slug(name)
+  if slug == nil then
+    editor.alert("Mikiedi: library/config pages and pages outside the configured prefix are not part of the bridge.")
     return
   end
-  local valid, why = mikiedi.check_slug(name)
+  local valid, why = mikiedi.check_slug(slug)
   if not valid then
     editor.alert(why)
     return
   end
-  if not editor.confirm(label .. " the Cadet copy of '" .. name .. "' to its previous state?\n\nThe local copy is replaced with the restored Cadet version (your unpublished local edits to this page would be lost).", { destructive = true }) then
+  if not editor.confirm(label .. " the Cadet copy of '" .. slug .. "' to its previous state?\n\nThe local copy is replaced with the restored Cadet version (your unpublished local edits to this page would be lost).", { destructive = true }) then
     return
   end
-  local resp = mikiedi.call({ op = op, slug = name })
+  local resp = mikiedi.call({ op = op, slug = slug })
   local r = resp.result.pages[1]
   if r.status == "published" then
-    local pr = mikiedi.call({ op = "page", slug = name })
+    local pr = mikiedi.call({ op = "page", slug = slug })
     if pr.result.content ~= nil then space.writePage(name, pr.result.content) end
     editor.flashNotification("Mikiedi: " .. label:lower() .. " applied to '" .. name .. "'." .. mikiedi.describe_refresh(resp.result.refresh))
   elseif r.status == "deleted" then
@@ -2412,6 +2649,23 @@ function renderBanner() {
   const more = el("mk-banner-more");
   more.hidden = bannerQ.length < 2;
   more.textContent = "+" + (bannerQ.length - 1);
+}
+// v0.6.8 (Wyatt): re-check the More button whenever the sidebar is RESIZED
+// after a banner is already up — narrowing the sidebar can start truncating
+// a notice that fit at render time (and widening can make the button
+// pointless). The iframe fires window resize when the panel is dragged;
+// a ResizeObserver on the banner catches width-driven reflow that no event
+// carries. Same scrollHeight test as the render-time check.
+function bannerMoreCheck() {
+  const box = el("mk-banner");
+  const t = el("mk-banner-text");
+  const m = el("mk-banner-morebtn");
+  if (!box || box.hidden || !t || !m) return;
+  m.hidden = !(t.scrollHeight > t.clientHeight + 1);
+}
+window.addEventListener("resize", bannerMoreCheck, { passive: true });
+if (window.ResizeObserver) {
+  new ResizeObserver(bannerMoreCheck).observe(el("mk-banner"));
 }
 // "More" popup: dims the sidebar and shows the full notice in a rounded box.
 const popupEl = el("mk-popup");
@@ -2830,6 +3084,7 @@ function renderSettings() {
     "<div class='mk-field'><label>Pull exclusions (comma-separated slug prefixes)</label><input type='text' id='mk-set-excl' value='" + esc(s.pullExclusions || "") + "'><div class='mk-hint'>Slugs and prefixes the Pull command will not fetch.</div></div>" +
     "<div class='mk-field'><label>Auto-refresh after publish</label><div class='mk-check'><input type='checkbox' id='mk-set-refresh'" + (s.autoRefresh ? " checked" : "") + "><span>Pull the refreshed page after each state-changing operation</span></div></div>" +
     "<div class='mk-field'><label>Draft tab</label><div class='mk-check'><input type='checkbox' id='mk-set-dup'" + (s.draftDupAlways ? " checked" : "") + "><span>Always show the top page selector (Show N items / pager)</span></div><div class='mk-hint'>Off: the duplicate selector at the top appears only while the bottom one is scrolled out of view.</div></div>" +
+    "<div class='mk-field'><label>Queue namespace prefix</label><input type='text' id='mk-set-prefix' value='" + esc(s.prefix == null ? "Cadet" : s.prefix) + "' placeholder='Cadet'><div class='mk-hint'>This space's Mikiedi pages live under &lt;prefix&gt;/&lt;name&gt; (e.g. Cadet/wyatt); Cadet memory slugs are untouched. Empty disables the prefix. Saving a change renames the space's pages after you confirm.</div></div>" +
     "<div class='mk-field'><label>Log retention</label><div class='mk-row3'><input type='number' id='mk-set-la' min='1' value='" + esc(s.logRetentionAmount || "30") + "'><select id='mk-set-lu'>" + unitOpts(s.logRetentionUnit || "days") + "</select></div><div class='mk-hint'>How long the Cadet side keeps the operation log. 'never' stops recording new entries.</div></div>" +
     "<div class='mk-field'><label>Version retention</label><div class='mk-row3'><input type='number' id='mk-set-va' min='1' value='" + esc(s.versionRetentionAmount || "90") + "'><select id='mk-set-vu'>" + unitOpts(s.versionRetentionUnit || "forever") + "</select></div><div class='mk-hint'>How long full page versions are kept (diffs, undo/redo). 'never' disables undo/redo.</div></div>" +
     "<div class='mk-btns'><button type='submit' class='mk-primary' id='mk-set-save'>Save</button></div>";
@@ -2851,6 +3106,42 @@ function renderSettings() {
       for (const [k, v] of fields) await call("config.persist", "mikiedi." + k, v);
       const tok = el("mk-set-token").value.trim();
       if (tok) await call("config.persist", "mikiedi.bridgeToken", tok);
+      // v0.6.8: namespace prefix. ABSENT config = never configured (the
+      // field pre-filled the default); empty string = explicitly disabled.
+      // A change confirms first with the page count the remap WILL report,
+      // renames with flash-progress, then persists — cancel keeps the old
+      // prefix (and does not persist a half-applied mapping).
+      const rawP = el("mk-set-prefix").value.trim().replace(/\/+$|\s+/g, "");
+      const curP = s.prefix == null ? "" : s.prefix;
+      if (rawP !== curP) {
+        const plan = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel prefix plan", [rawP]));
+        const n = plan && plan.count ? plan.count : 0;
+        const label = rawP === "" ? "bare page names (no prefix)" : "'" + rawP + "/'";
+        let go = true;
+        if (n > 0) {
+          go = await new Promise((res) => openDialog(
+            "<div>Rename <b>" + n + "</b> Mikiedi page" + (n === 1 ? "" : "s") + " to " + label + "?</div>" +
+            "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>Only this space's pages move — Cadet memory is untouched. Progress shows as notifications while it runs; the summary reports how many pages were remapped. Reload the page open in the editor afterwards.</div>",
+            [
+              { label: "Cancel", cb: () => res(false) },
+              { label: "Rename", primary: true, cb: () => res(true) },
+            ]
+          ));
+        }
+        if (go) {
+          const r = fixArr(await call("editor.invokeCommand", "Mikiedi: Panel prefix apply", [rawP]));
+          if (r && r.ok === false) {
+            await call("editor.flashNotification", "Mikiedi: prefix remap failed — " + (r.err || "unknown"), "warning");
+          } else {
+            await call("editor.flashNotification", "Mikiedi: remapped " + ((r && r.moved) || 0) + " of " + ((r && r.total) || 0) + " pages" +
+              (r && r.skipped ? " (" + r.skipped + " skipped — target already existed)" : "") +
+              (r && r.failed ? " — " + r.failed + " FAILED" : ""));
+          }
+          await call("config.persist", "mikiedi.prefix", rawP);
+        } else {
+          await call("editor.flashNotification", "Mikiedi: prefix unchanged (rename cancelled)");
+        }
+      }
       await call("editor.flashNotification", "Mikiedi: settings saved");
       await refreshData(false);
     } catch (e) {
@@ -3074,7 +3365,7 @@ function renderDraft() {
       : (isNew || isQueued)
         ? "<span class='mk-dotbadge add' title='" + (isNew ? "Created here — never published to Cadet memory" : "Queued for publish") + "'>+</span>"
         : "";
-    const rvTitle = isNew ? "Remove from the changes list" : isDeleted ? "Restore the deleted page" : isQueued ? "Remove from the draft queue" : "Revert to the version on file";
+    const rvTitle = isNew ? "Remove from the queue" : isDeleted ? "Restore the deleted page" : isQueued ? "Remove from the draft queue" : "Revert to the version on file";
     out.push("<div class='mk-draft-row" + (isCurrent ? " current" : "") + (isDeleted ? " qdel" : "") + (isNew ? " mk-new" : "") + (isQueued ? " mk-queued" : "") + "' data-r='" + slug + "'>" +
       "<label class='mk-draft-check'><input type='checkbox' data-c='" + slug + "'" + (draftState.checked[d.slug] ? " checked" : "") + "></label>" +
       dot +
@@ -3253,7 +3544,7 @@ function draftRemoveOne(slug, status) {
     queued
       ? "<div>Remove <b>" + draftEsc(slug) + "</b> from the draft queue?</div>" +
         "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>The page stops being queued for publish. Nothing is written or deleted.</div>"
-      : "<div>Remove <b>" + draftEsc(slug) + "</b> from the changes list?</div>" +
+      : "<div>Remove <b>" + draftEsc(slug) + "</b> from the queue?</div>" +
         "<div style='margin-top:8px;color:var(--subtle-color,#777);font-size:12px'>The page stays in SilverBullet untouched — this only tells Mikiedi it isn't part of the memory. If the page changes again it reappears here.</div>",
     [
       { label: "Cancel" },
@@ -3262,7 +3553,7 @@ function draftRemoveOne(slug, status) {
           const cmd = queued ? "Mikiedi: Panel drafts unqueue" : "Mikiedi: Panel drafts clear";
           const r = fixArr(await call("editor.invokeCommand", cmd, [slug]));
           if (r && r.ok === false) await call("editor.flashNotification", "Mikiedi: " + (r.err || "remove failed"));
-          else await call("editor.flashNotification", "Mikiedi: removed '" + slug + "'" + (queued ? " from the draft queue" : " from the changes list"));
+          else await call("editor.flashNotification", "Mikiedi: removed '" + slug + "'" + (queued ? " from the draft queue" : " from the queue"));
         } catch (e) {
           await call("editor.flashNotification", "Mikiedi: " + (e && e.message ? e.message : "remove failed"));
         }

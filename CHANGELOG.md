@@ -1,5 +1,62 @@
-# Changelog
+## 0.6.8 — 2026-12-07
 
+Wyatt's third 8-item round on the Draft tab:
+
+- **The Changes section is now the Queue (item 1).** Section title, help,
+  dialogs and flash messages renamed; mechanics unchanged.
+- **Conflict rows highlight when you read the page (item 2).** Root cause
+  in the demo: the fake conflict row's slug was `wyatt-kuhus` while the
+  real page is `wyatt-kuhns` — the 1.2 s current-page poll can only ever
+  highlight a row whose slug matches the page name. Demo slug corrected;
+  the live-path machinery (poll → row match → highlight/expand/pager jump)
+  was already sound. **New pages live-add to the queue:** the client's
+  `page:saved` event (Lua `event.listen` on a wildcard key, filtered to
+  page:saved) reads the saved page and calls the new bridge op
+  `queueAuto`, which queues a page ONLY when Cadet does not know it yet
+  (no memory copy, no recorded baseline, no publish history, not already
+  queued, valid slug) — so ordinary saves never queue anything, and a
+  brand-new page with any non-whitespace content queues the moment it is
+  saved.
+- **Queue namespace prefix (item 3).** New Settings field
+  (`mikiedi.prefix`, default pre-filled `Cadet`, empty = disabled): this
+  space's Mikiedi pages live under `<prefix>/<name>` (SilverBullet
+  folders), while the bridge keeps seeing the BARE slug — Cadet memory,
+  baselines, the queue and all engine state are untouched by the prefix.
+  Mapping is Lua-side (`mikiedi.page_slug` / `mikiedi.slug_page`) and
+  threaded through every command: add-to-draft, the picker, queue-for-
+  deletion, refresh, pull, resolve, revert, undo/redo, the shortlist (the
+  queued-deletion sweep now compares bare slug to bare slug), panel
+  payload and the current-page poll. Saving a prefix change confirms
+  first with the exact number of pages that will move, renames
+  (write-new-then-delete-old; a failed write never destroys anything;
+  existing targets are skipped), shows progress as flash notifications
+  every 10 pages, and reports `remapped X of Y` at the end. Cancel keeps
+  the old prefix and persists nothing. Multi-user safety of the new
+  queue features is a roadmap follow-up.
+- **Solid green dot (item 4).** The + badge is solid green background
+  with a white + (was lime-on-transparent); the red − badge matches
+  (solid red, white −).
+- **Pill fixes (item 5).** The aardvark-notes demo row carried
+  hand-authored stale pills (`add add off add off`) from an older
+  vocabulary — engine math was correct (3-line all-add page = all green);
+  all demo pills arrays are now engine-plausible page-fifths values.
+  Pills are a fixed 4px wide (`flex: 0 0 4px`), so fractional-DPR scaling
+  cannot render them unevenly.
+- **"Only show changes" stays right (item 6).** The expanded-diff footer
+  is a space-between flex; with the tab selector absent the label was the
+  only child and slid left. It now carries `margin-left: auto`.
+- **More demo entries (item 7).** `range-log` (new, all green),
+  `sunday-buffer` (changed with frontmatter PRESENT and UNCHANGED —
+  metadata tab with no accent dot), `stale-checklist` (second queued
+  deletion, metadata dot), `sync-drift` (error from the body, metadata
+  tab with no dot).
+- **Dynamic More button (item 8).** The notification banner's More check
+  ran once per render; narrowing the sidebar afterwards truncated text
+  with no button. The check now re-runs on window resize and via a
+  ResizeObserver on the banner.
+
+PLUGIN_VERSION aligned to 0.6.8. 160/160 tests in the plugin tree and the
+public clone.
 ## 0.6.7 — 2026-12-07
 
 Wyatt's 8-item round on the Draft tab:

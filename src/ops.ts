@@ -101,7 +101,7 @@ function withMutex<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-const PLUGIN_VERSION = "0.6.7";
+const PLUGIN_VERSION = "0.6.8";
 
 /**
  * v0.6.7 change-map pills (Wyatt's round): five pills, one per FIFTH OF THE
@@ -1475,6 +1475,26 @@ async function dispatch(deps: BridgeDeps, op: unknown, payload: Record<string, u
       saveState(deps.dataDir, state);
       journal(deps, { at: iso(deps), op: "queue", slug, outcome: "ok", detail: "added to the draft queue" });
       return { ok: true, op: "queue", result: { slug, status: "queued" } };
+    }
+
+    case "queueAuto": {
+      // v0.6.8 (Wyatt): the Lua page:saved hook calls this to LIVE-ADD newly
+      // created pages to the draft queue. Only a page that would read as
+      // "new" in the Draft tab queues — a page Cadet already knows (memory
+      // copy, recorded baseline, or any publish history) is skipped, so
+      // ordinary saves never spam the queue. Idempotent like "queue".
+      const slug = String(payload.slug ?? "");
+      if (!slug) return { ok: false, error: "Mikiedi: queueAuto needs a slug" };
+      const slugErr = slugError(slug);
+      if (slugErr) return { ok: true, op: "queueAuto", result: { slug, status: "skipped", reason: slugErr } };
+      const inMemory = readBridgePage(deps.workspaceDir, deps.config.conceptsDir, slug) !== null;
+      const pubEntry = [...readVersionIndex(deps.dataDir, slug)].reverse().find((e) => e.op === "publish" && e.hash !== null && e.file);
+      const known = inMemory || Boolean(state.baselines[slug]) || Boolean(pubEntry) || Boolean(state.conflicts[slug]) || Boolean(state.queued[slug]);
+      if (known) return { ok: true, op: "queueAuto", result: { slug, status: "skipped", reason: "page is already known to Cadet" } };
+      state.queued[slug] = { at: iso(deps) };
+      saveState(deps.dataDir, state);
+      journal(deps, { at: iso(deps), op: "queue", slug, outcome: "ok", detail: "auto-queued: new page created in the space" });
+      return { ok: true, op: "queueAuto", result: { slug, status: "queued" } };
     }
 
     case "unqueue": {
